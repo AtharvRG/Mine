@@ -37,9 +37,9 @@ import com.mine.companion.store.MineAction
 import com.mine.companion.store.ModalId
 import com.mine.companion.store.ReceiptActionType
 import com.mine.companion.store.mineDispatch
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
-import com.mine.companion.ui.icons.LucideGlyph
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.mine.companion.ui.primitives.Fx
 import com.mine.companion.ui.primitives.Presence
 import com.mine.companion.ui.primitives.Pressable
@@ -107,7 +107,7 @@ fun ProposalRow(messageId: String, prompt: AmbiguityPrompt) {
                             .padding(horizontal = 16.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (chosen) LIcon(Lucide.Check, 14.dp, Mine.Surface0, strokeWidth = 2.5f)
+                            if (chosen) MineIcon(Phosphor.CheckBold, 14.dp, Mine.Surface0)
                             Txt(opt.label, MineType.Footnote.w(500), if (chosen) Mine.Surface0 else Mine.Ink1)
                         }
                     }
@@ -117,19 +117,19 @@ fun ProposalRow(messageId: String, prompt: AmbiguityPrompt) {
     }
 }
 
-private fun receiptIcon(t: ReceiptActionType): LucideGlyph = when (t) {
-    ReceiptActionType.reschedule -> Lucide.CalendarClock
-    ReceiptActionType.note_update -> Lucide.NotebookText
-    ReceiptActionType.reminder_add -> Lucide.AlarmClock
-    ReceiptActionType.wakeup_armed -> Lucide.AlarmClock
-    ReceiptActionType.ambiguity_resolved -> Lucide.GitMerge
-    ReceiptActionType.created -> Lucide.Plus
-    ReceiptActionType.completed -> Lucide.Check
-    ReceiptActionType.removed -> Lucide.Trash2
-    ReceiptActionType.memory -> Lucide.Brain
-    ReceiptActionType.error -> Lucide.TriangleAlert
-    ReceiptActionType.link -> Lucide.Link
-    ReceiptActionType.project -> Lucide.Sparkles
+private fun receiptIcon(t: ReceiptActionType): ImageVector = when (t) {
+    ReceiptActionType.reschedule -> Phosphor.Calendar
+    ReceiptActionType.note_update -> Phosphor.Notebook
+    ReceiptActionType.reminder_add -> Phosphor.Alarm
+    ReceiptActionType.wakeup_armed -> Phosphor.Alarm
+    ReceiptActionType.ambiguity_resolved -> Phosphor.Merge
+    ReceiptActionType.created -> Phosphor.Plus
+    ReceiptActionType.completed -> Phosphor.Check
+    ReceiptActionType.removed -> Phosphor.Trash
+    ReceiptActionType.memory -> Phosphor.Brain
+    ReceiptActionType.error -> Phosphor.Warning
+    ReceiptActionType.link -> Phosphor.Link
+    ReceiptActionType.project -> Phosphor.Sparkle
 }
 
 /**
@@ -168,9 +168,9 @@ fun ReceiptChip(messageId: String, receipt: DeterministicReceipt) {
                     contentAlignment = Alignment.Center,
                 ) {
                     if (receipt.pending) Spinner(13.dp, Mine.Ink3)
-                    else LIcon(
-                        if (undone) Lucide.Check else receiptIcon(receipt.actionType),
-                        14.dp, if (undone) Mine.Ink4 else tone, strokeWidth = 2f,
+                    else MineIcon(
+                        if (undone) Phosphor.Check else receiptIcon(receipt.actionType),
+                        14.dp, if (undone) Mine.Ink4 else tone,
                     )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -293,7 +293,7 @@ fun ChangeCard(messageId: String, receipts: List<DeterministicReceipt>) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(Modifier.size(24.dp).background(Mine.Settled.copy(alpha = 0.14f), Shapes.R8), contentAlignment = Alignment.Center) {
-                            LIcon(receiptIcon(first.actionType), 14.dp, Mine.Settled, strokeWidth = 2f)
+                            MineIcon(receiptIcon(first.actionType), 14.dp, Mine.Settled)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Txt(
@@ -303,7 +303,7 @@ fun ChangeCard(messageId: String, receipts: List<DeterministicReceipt>) {
                             Txt("${first.text}${if (changes.size > 1) "  +${changes.size - 1}" else ""}", MineType.Caption, Mine.Ink3, maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
-                        LIcon(Lucide.ChevronRight, 16.dp, Mine.Ink4)
+                        MineIcon(Phosphor.CaretRight, 16.dp, Mine.Ink4)
                     }
                 }
             }

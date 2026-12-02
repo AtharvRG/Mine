@@ -78,9 +78,9 @@ import com.mine.companion.store.ScreenId
 import com.mine.companion.store.TriggerType
 import com.mine.companion.store.mineDispatch
 import com.mine.companion.store.mineSelect
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
-import com.mine.companion.ui.icons.LucideGlyph
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.mine.companion.ui.primitives.Fx
 import com.mine.companion.ui.primitives.FxSwap
 import com.mine.companion.ui.primitives.Presence
@@ -172,7 +172,6 @@ data class CalendarColors(
 
 private val PastKeyFormat = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH)
 private val PastLabelFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
-private val ToastFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())
 
 @Composable
 fun rememberCalendarMarks(): Map<LocalDate, DayMarks> {
@@ -253,7 +252,7 @@ fun performDayAction(date: LocalDate, mark: DayMarks, today: LocalDate, dispatch
             dispatch(MineAction.Navigate(ScreenId.S16))
         }
         DayAction.Plan -> dispatch(MineAction.OpenModal(ModalId.M09))
-        null -> dispatch(MineAction.ShowToast("Nothing was logged on ${date.format(ToastFormat)}"))
+        null -> dispatch(MineAction.ShowToast("Nothing was logged on ${date.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()))}"))
     }
 }
 
@@ -479,15 +478,15 @@ private fun CalendarHeader(
                     .padding(horizontal = 12.dp),
             ) { Txt("Today", MineType.Footnote.w(600), colors.accent) }
         }
-        StepButton(Lucide.ChevronLeft, "Previous", colors, onPrev)
-        StepButton(Lucide.ChevronRight, "Next", colors, onNext)
+        StepButton(Phosphor.CaretLeft, "Previous", colors, onPrev)
+        StepButton(Phosphor.CaretRight, "Next", colors, onNext)
     }
 }
 
 @Composable
-private fun StepButton(glyph: LucideGlyph, label: String, colors: CalendarColors, onClick: () -> Unit) {
+private fun StepButton(glyph: ImageVector, label: String, colors: CalendarColors, onClick: () -> Unit) {
     Pressable(onClick = onClick, feel = MineMotion.Press.Icon, label = label, modifier = Modifier.size(36.dp)) {
-        LIcon(glyph, 18.dp, colors.ink3, strokeWidth = 2f)
+        MineIcon(glyph, 18.dp, colors.ink3)
     }
 }
 
@@ -844,7 +843,7 @@ fun CalendarCard(modifier: Modifier = Modifier, colors: CalendarColors = Calenda
                         spring(dampingRatio = 0.8f, stiffness = 500f),
                         label = "calendar-chevron",
                     )
-                    Box(Modifier.graphicsLayer { rotationZ = rot }) { LIcon(Lucide.ChevronDown, 14.dp, colors.ink3) }
+                    Box(Modifier.graphicsLayer { rotationZ = rot }) { MineIcon(Phosphor.CaretDown, 14.dp, colors.ink3) }
                 }
             }
         }

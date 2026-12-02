@@ -105,8 +105,8 @@ import com.mine.companion.store.SettingKey
 import com.mine.companion.store.mineDispatch
 import com.mine.companion.store.mineSelect
 import com.mine.companion.ui.fx.PRISMATIC_PORTAL_AGSL
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.tap
 import com.mine.companion.ui.screens.ChatAndDayPage
 import com.mine.companion.ui.theme.Haptics
@@ -264,9 +264,7 @@ internal class PillHaptics(context: Context, private val view: Haptics) {
     private val rich: RichHaptics? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) RichHaptics.create(context) else null
     private var lastTensionAt = 0L
 
-    fun press() {
-        rich?.lowTick(0.2f)
-    }
+    fun press() = rich?.lowTick(0.2f) ?: view.soft()
 
     fun tension(level: Float) {
         val now = SystemClock.uptimeMillis()
@@ -275,9 +273,7 @@ internal class PillHaptics(context: Context, private val view: Haptics) {
         rich?.lowTick(0.08f + 0.3f * level)
     }
 
-    fun reveal() {
-        rich?.lowTick(0.28f)
-    }
+    fun reveal() = rich?.lowTick(0.28f) ?: view.tick()
 
     fun detent() = rich?.click(0.75f) ?: view.detent()
     fun land() = rich?.land(0.45f) ?: view.land()
@@ -967,6 +963,8 @@ private fun PortalLayer(state: PillState, geo: PillGeometry, d: Float) {
     val shader = remember { RuntimeShader(PRISMATIC_PORTAL_AGSL) }
     val brush = remember(shader) { ShaderBrush(shader) }
     val time = remember { mutableFloatStateOf(0f) }
+    val portalDpr = d * PORTAL_RES
+    LaunchedEffect(shader, portalDpr) { shader.setFloatUniform("uDpr", portalDpr) }
     LaunchedEffect(state) {
         snapshotFlow { state.lightPhase.let { it > 0.0005f && it < 0.9995f } }.collectLatest { on ->
             if (on) {
@@ -998,7 +996,6 @@ private fun PortalLayer(state: PillState, geo: PillGeometry, d: Float) {
                 val w = geo.inR - geo.inL
                 val h = geo.inB - geo.inT
                 if (w <= 1f || h <= 1f) return@drawBehind
-                shader.setFloatUniform("uDpr", d * PORTAL_RES)
                 shader.setFloatUniform("uRect", geo.inL / d, geo.inT / d, w / d, h / d)
                 shader.setFloatUniform("uRadius", geo.inRadius / d)
                 shader.setFloatUniform("uPhase", t)
@@ -1143,7 +1140,7 @@ private fun PulsingChevron(ink: Color) {
         label = "chev-a",
     )
     Box(Modifier.padding(bottom = 2.dp).graphicsLayer { alpha = a.value }) {
-        LIcon(Lucide.ChevronUp, 16.dp, ink.copy(alpha = 0.35f))
+        MineIcon(Phosphor.CaretUp, 16.dp, ink.copy(alpha = 0.35f))
     }
 }
 

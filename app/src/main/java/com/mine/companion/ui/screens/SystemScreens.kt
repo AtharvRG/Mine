@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,6 +38,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.mine.companion.ui.primitives.tap
@@ -57,8 +59,8 @@ import com.mine.companion.store.ScreenId
 import com.mine.companion.store.SettingKey
 import com.mine.companion.store.mineDispatch
 import com.mine.companion.store.mineSelect
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.modals.DateDialContent
 import com.mine.companion.ui.modals.SideNavDrawerContent
 import com.mine.companion.ui.modals.TogglePanelContent
@@ -134,13 +136,13 @@ fun S25Search() {
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LIcon(Lucide.Search, 16.dp, Mine.Ink3)
+                MineIcon(Phosphor.Search, 16.dp, Mine.Ink3)
                 MineField(q, { q = it }, MineType.Callout, Mine.Ink1, Modifier.fillMaxWidth(), placeholder = "Search")
             }
         }
         when {
-            query.isEmpty() -> EmptyHint(Lucide.Search, "Start typing", "Results appear as you type. Everything is searched on this phone.")
-            hits.isEmpty() -> EmptyHint(Lucide.Search, "Nothing matches “$q”", "Try a shorter word, or ask Mine in chat — it can search past conversations too.")
+            query.isEmpty() -> EmptyHint(Phosphor.Search, "Start typing", "Results appear as you type. Everything is searched on this phone.")
+            hits.isEmpty() -> EmptyHint(Phosphor.Search, "Nothing matches “$q”", "Try a shorter word, or ask Mine in chat — it can search past conversations too.")
             else -> Section(header = "${hits.size} result${if (hits.size == 1) "" else "s"}") {
                 hits.forEachIndexed { i, h ->
                     GroupRow(
@@ -148,7 +150,7 @@ fun S25Search() {
                         detail = "${h.kind} · ${h.detail}",
                         divider = i < hits.lastIndex,
                         onClick = { dispatch(h.open) },
-                        trailing = { LIcon(Lucide.ChevronRight, 16.dp, Mine.Ink4) },
+                        trailing = { MineIcon(Phosphor.CaretRight, 16.dp, Mine.Ink4) },
                     )
                 }
             }
@@ -157,9 +159,9 @@ fun S25Search() {
 }
 
 @Composable
-private fun EmptyHint(glyph: com.mine.companion.ui.icons.LucideGlyph, title: String, body: String) {
+private fun EmptyHint(glyph: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LIcon(glyph, 22.dp, Mine.Ink4)
+        MineIcon(glyph, 22.dp, Mine.Ink4)
         Txt(title, MineType.Callout.w(600), Mine.Ink1, textAlign = TextAlign.Center)
         Txt(body, MineType.Footnote, Mine.Ink3, textAlign = TextAlign.Center)
     }
@@ -184,7 +186,7 @@ fun S26Settings() {
         if (e.providerKey.isBlank() && !e.onDeviceFallbackEnabled) {
             StatusCard(
                 "Connect an AI provider", "Reminders and quick tasks already work. Chat needs a model.",
-                Tone.Warn, Lucide.Zap, "Connect", { dispatch(MineAction.Navigate(ScreenId.S07)) },
+                Tone.Warn, Phosphor.Lightning, "Connect", { dispatch(MineAction.Navigate(ScreenId.S07)) },
             )
         }
         Section("Assistant") {
@@ -294,7 +296,7 @@ fun ProviderForm(onSaved: (() -> Unit)? = null) {
     val nim = isNimEndpoint(endpoint)
     var showPool by rememberSaveable { mutableStateOf(e.providerExtraKeys.isNotEmpty()) }
     var testing by remember { mutableStateOf(false) }
-    var lastSeq by remember { mutableStateOf(result?.seq ?: 0L) }
+    var lastSeq by remember { mutableLongStateOf(result?.seq ?: 0L) }
     LaunchedEffect(result?.seq) { if (result != null && result.seq != lastSeq) testing = false }
 
     FlowRow(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -331,9 +333,9 @@ fun ProviderForm(onSaved: (() -> Unit)? = null) {
     if (result != null && result.seq != lastSeq || testing) {
         Spacer(Modifier.height(12.dp))
         when {
-            testing -> StatusCard("Testing…", "Sending a one-word request.", Tone.Neutral, Lucide.Loader2)
-            result != null && !result.isError -> StatusCard(result.message, "Streaming works. You're ready to chat.", Tone.Good, Lucide.Check)
-            result != null -> StatusCard("Couldn't connect", result.message, Tone.Bad, Lucide.TriangleAlert)
+            testing -> StatusCard("Testing…", "Sending a one-word request.", Tone.Neutral, Phosphor.Spinner)
+            result != null && !result.isError -> StatusCard(result.message, "Streaming works. You're ready to chat.", Tone.Good, Phosphor.Check)
+            result != null -> StatusCard("Couldn't connect", result.message, Tone.Bad, Phosphor.Warning)
         }
     }
     Spacer(Modifier.height(20.dp))
@@ -374,14 +376,14 @@ private fun KeyPoolEditor(keys: List<String>, onChange: (List<String>) -> Unit, 
                 divider = true,
                 trailing = {
                     Box(Modifier.size(30.dp).tap { onChange(keys - k) }.semantics { contentDescription = "Remove key" }, contentAlignment = Alignment.Center) {
-                        LIcon(Lucide.X, 14.dp, Mine.Ink3)
+                        MineIcon(Phosphor.Close, 14.dp, Mine.Ink3)
                     }
                 },
             )
         }
         if (keys.size < max) {
             FieldRow("Add key", draft, { draft = it.trim() }, if (nim) "nvapi-…" else "Another key", secret = true, divider = true)
-            ActionRow("Add to rotation", Lucide.Plus, enabled = draft.isNotBlank()) {
+            ActionRow("Add to rotation", Phosphor.Plus, enabled = draft.isNotBlank()) {
                 onChange(com.anchor.core.provider.KeyPool.sanitize(keys + draft).take(max))
                 draft = ""
             }
@@ -403,7 +405,7 @@ fun ProviderSettingsScreen() {
         }
         if (e.providerCooldownExpiry != null) {
             Section {
-                ActionRow("Retry now", Lucide.RefreshCw, divider = false) { dispatch(MineAction.Engine(UiAction.RetryNow)) }
+                ActionRow("Retry now", Phosphor.Refresh, divider = false) { dispatch(MineAction.Engine(UiAction.RetryNow)) }
             }
         }
     }
@@ -421,15 +423,15 @@ fun S27Reliability() {
         when {
             !notifs -> StatusCard(
                 "Notifications are off for Mine", "Reminders will be silent until you allow notifications.",
-                Tone.Bad, Lucide.BellRing, "Allow", { dispatch(MineAction.RequestPermission(android.Manifest.permission.POST_NOTIFICATIONS)) },
+                Tone.Bad, Phosphor.BellRinging, "Allow", { dispatch(MineAction.RequestPermission(android.Manifest.permission.POST_NOTIFICATIONS)) },
             )
-            e.atRisk -> StatusCard("Some reminders may not ring", e.schedulingError ?: "Android refused to schedule an alarm.", Tone.Bad, Lucide.TriangleAlert, "Check again", { dispatch(MineAction.Engine(UiAction.RunSelfTest)) })
-            else -> StatusCard("Reminders are working", "Every pending alarm is registered with Android.", Tone.Good, Lucide.Check)
+            e.atRisk -> StatusCard("Some reminders may not ring", e.schedulingError ?: "Android refused to schedule an alarm.", Tone.Bad, Phosphor.Warning, "Check again", { dispatch(MineAction.Engine(UiAction.RunSelfTest)) })
+            else -> StatusCard("Reminders are working", "Every pending alarm is registered with Android.", Tone.Good, Phosphor.Check)
         }
         Section("Test", "A test alarm rings in 5 seconds. Lock your phone to see it wake up.") {
             ValueRow("Last test", e.selfTestStatus.ifBlank { "Never" })
-            ActionRow("Ring a test alarm", Lucide.AlarmClock) { dispatch(MineAction.Engine(UiAction.RunSelfTest)) }
-            ActionRow("Send a gentle test", Lucide.Bell, divider = false) { dispatch(MineAction.Engine(UiAction.RunGentleSelfTest)) }
+            ActionRow("Ring a test alarm", Phosphor.Alarm) { dispatch(MineAction.Engine(UiAction.RunSelfTest)) }
+            ActionRow("Send a gentle test", Phosphor.Bell, divider = false) { dispatch(MineAction.Engine(UiAction.RunGentleSelfTest)) }
         }
         if (e.missedReminders.isNotEmpty()) {
             Section("Missed while your phone was off") {
@@ -481,7 +483,7 @@ fun S28Backup() {
             StatusCard(
                 if (backup.busy) "Working…" else if (backup.isError) "That didn't work" else "Done",
                 msg, if (backup.busy) Tone.Neutral else if (backup.isError) Tone.Bad else Tone.Good,
-                if (backup.isError) Lucide.TriangleAlert else Lucide.Check,
+                if (backup.isError) Phosphor.Warning else Phosphor.Check,
             )
         }
         val m = mode
@@ -521,12 +523,12 @@ fun S28Backup() {
             }
         }
         Section("Back up") {
-            ActionRow("Export encrypted backup", Lucide.Download, enabled = !backup.busy) { exportPicker.launch("mine-backup-${java.time.LocalDate.now()}.mnex") }
-            ActionRow("Export readable copy (Markdown)", Lucide.NotebookText, enabled = !backup.busy, divider = false) { markdownPicker.launch("mine-${java.time.LocalDate.now()}.md") }
+            ActionRow("Export encrypted backup", Phosphor.Download, enabled = !backup.busy) { exportPicker.launch("mine-backup-${java.time.LocalDate.now()}.mnex") }
+            ActionRow("Export readable copy (Markdown)", Phosphor.Notebook, enabled = !backup.busy, divider = false) { markdownPicker.launch("mine-${java.time.LocalDate.now()}.md") }
         }
         Section("Restore") {
-            ActionRow("Restore from a backup…", Lucide.Upload, enabled = !backup.busy) { mode = BackupMode.Restore; importPicker.launch(arrayOf("*/*")) }
-            ActionRow("Check a backup opens", Lucide.Check, enabled = !backup.busy, divider = false) { mode = BackupMode.Verify; importPicker.launch(arrayOf("*/*")) }
+            ActionRow("Restore from a backup…", Phosphor.Upload, enabled = !backup.busy) { mode = BackupMode.Restore; importPicker.launch(arrayOf("*/*")) }
+            ActionRow("Check a backup opens", Phosphor.Check, enabled = !backup.busy, divider = false) { mode = BackupMode.Verify; importPicker.launch(arrayOf("*/*")) }
         }
         Section("Automatic", footer = "Mine keeps the five most recent weekly backups in the folder you choose.") {
             SwitchRow("Weekly backups", if (e.autoBackupUri.isNotBlank()) "Saving to your chosen folder" else "Choose a folder to turn on", e.autoBackupEnabled, divider = false) { on ->
@@ -553,7 +555,7 @@ fun S29Graph() {
     }
     SettingsPage("Connections", "How your tasks and living notes link together.") {
         if (linked.isEmpty()) {
-            EmptyHint(Lucide.Link, "No connections yet", "When you ask Mine to keep notes for a task, the link shows up here.")
+            EmptyHint(Phosphor.Link, "No connections yet", "When you ask Mine to keep notes for a task, the link shows up here.")
         } else {
             linked.forEach { (note, members) ->
                 Section(note.title) {
@@ -565,7 +567,7 @@ fun S29Graph() {
                         detail = "${note.bullets.size} point${if (note.bullets.size == 1) "" else "s"} · ${if (note.accessMode == com.mine.companion.store.NoteAccessMode.read_only) "Read only for Mine" else "Mine can update it"}",
                         divider = true,
                         onClick = { dispatch(MineAction.OpenModal(ModalId.M07, noteId = note.id)) },
-                        trailing = { LIcon(Lucide.NotebookText, 16.dp, Mine.Ink3) },
+                        trailing = { MineIcon(Phosphor.Notebook, 16.dp, Mine.Ink3) },
                     )
                     members.forEachIndexed { i, item ->
                         GroupRow(
@@ -573,7 +575,7 @@ fun S29Graph() {
                             detail = item.dueLabel,
                             divider = i < members.lastIndex,
                             onClick = { dispatch(MineAction.OpenModal(ModalId.M04, itemId = item.id)) },
-                            trailing = { LIcon(Lucide.ChevronRight, 16.dp, Mine.Ink4) },
+                            trailing = { MineIcon(Phosphor.CaretRight, 16.dp, Mine.Ink4) },
                         )
                     }
                 }
@@ -590,6 +592,7 @@ fun S30Debug() {
     val e = mineSelect { it.engine }
     val p = mineSelect { it.platform }
     var confirmReset by remember { mutableStateOf(false) }
+    var deleteDraft by remember { mutableStateOf("") }
     SettingsPage("Diagnostics", "For troubleshooting. Nothing here leaves your phone.") {
         Section("Engine") {
             ValueRow("Proactive gate", e.nudgeGate ?: "Not run yet")
@@ -608,10 +611,32 @@ fun S30Debug() {
             Txt(e.debugStats, MineType.Footnote.num(), Mine.Ink2, Modifier.padding(16.dp))
         }
         Section {
-            ActionRow("Refresh", Lucide.RefreshCw) { dispatch(MineAction.Engine(UiAction.RefreshStats)) }
-            ActionRow("Run a proactive check now", Lucide.Sparkles) { dispatch(MineAction.Engine(UiAction.TickProactive)) }
-            ActionRow(if (confirmReset) "Tap again to erase everything" else "Reset database…", Lucide.Trash2, tint = Mine.Urgent, divider = false) {
-                if (confirmReset) dispatch(MineAction.Engine(UiAction.ConfirmResetDatabase(true))) else confirmReset = true
+            ActionRow("Refresh", Phosphor.Refresh) { dispatch(MineAction.Engine(UiAction.RefreshStats)) }
+            ActionRow("Run a proactive check now", Phosphor.Sparkle) { dispatch(MineAction.Engine(UiAction.TickProactive)) }
+            ActionRow(if (confirmReset) "Cancel database reset" else "Reset database…", Phosphor.Trash, tint = Mine.Urgent, divider = confirmReset) {
+                confirmReset = !confirmReset
+                if (!confirmReset) deleteDraft = ""
+            }
+            if (confirmReset) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Txt("Type DELETE to permanently erase all encrypted data on this phone.", MineType.Footnote, Mine.Urgent)
+                    MineField(
+                        value = deleteDraft,
+                        onValueChange = { deleteDraft = it },
+                        style = MineType.Body,
+                        color = Mine.Ink1,
+                        placeholder = "Type DELETE",
+                        modifier = Modifier.fillMaxWidth().background(Mine.Surface2, Shapes.Group).padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                    CapsuleButton(
+                        label = "Erase everything permanently",
+                        enabled = deleteDraft.trim() == "DELETE",
+                    ) {
+                        confirmReset = false
+                        deleteDraft = ""
+                        dispatch(MineAction.Engine(UiAction.ConfirmResetDatabase(true)))
+                    }
+                }
             }
         }
     }
@@ -668,7 +693,7 @@ fun S34Places() {
                 title = if (!locationGranted) "Mine can't see Wi-Fi names yet" else "Can't read this Wi-Fi",
                 body = wifiProblem,
                 tone = Tone.Warn,
-                glyph = Lucide.Wifi,
+                glyph = Phosphor.Wifi,
                 action = if (!locationGranted) "Allow" else "Check again",
                 onAction = {
                     if (!locationGranted) dispatch(MineAction.RequestPermission(android.Manifest.permission.ACCESS_FINE_LOCATION))
@@ -696,7 +721,7 @@ fun S34Places() {
                 }
                 if (customOpen) {
                     FieldRow("Name this place", customName, { customName = it.take(40) }, placeholder = "Library, Studio, Grandma's", divider = true)
-                    ActionRow("Save as “${customName.trim().ifBlank { "…" }}”", Lucide.Plus, enabled = customName.isNotBlank(), divider = false) {
+                    ActionRow("Save as “${customName.trim().ifBlank { "…" }}”", Phosphor.Plus, enabled = customName.isNotBlank(), divider = false) {
                         dispatch(MineAction.AddCurrentWifi(customName.trim().lowercase(), customName.trim()))
                         customOpen = false
                         customName = ""
@@ -711,19 +736,19 @@ fun S34Places() {
                     GroupRow(n.display, detail = if (place.id == ownerId && n.display == wifiNow) "Connected now" else null, divider = true,
                         trailing = {
                             Pressable(onClick = { dispatch(MineAction.RemovePlaceWifi(place.id, n.ssid, n.bssid)) }, feel = MineMotion.Press.Icon,
-                                label = "Remove ${n.display}", modifier = Modifier.size(36.dp)) { LIcon(Lucide.X, 16.dp, Mine.Ink3) }
+                                label = "Remove ${n.display}", modifier = Modifier.size(36.dp)) { MineIcon(Phosphor.Close, 16.dp, Mine.Ink3) }
                         })
                 }
                 if (renaming == place.id) {
                     FieldRow("New name", renameText, { renameText = it.take(40) }, placeholder = place.label, divider = true)
-                    ActionRow("Save name", Lucide.Check, enabled = renameText.isNotBlank(), divider = true) {
+                    ActionRow("Save name", Phosphor.Check, enabled = renameText.isNotBlank(), divider = true) {
                         dispatch(MineAction.RenamePlace(place.id, renameText))
                         renaming = null
                     }
                 } else {
                     ActionRow("Rename", divider = true) { renaming = place.id; renameText = place.label }
                 }
-                ActionRow("Remove place", Lucide.Trash2, tint = Mine.Urgent, divider = false) { dispatch(MineAction.DeletePlace(place.id)) }
+                ActionRow("Remove place", Phosphor.Trash, tint = Mine.Urgent, divider = false) { dispatch(MineAction.DeletePlace(place.id)) }
             }
         }
 
@@ -750,7 +775,7 @@ private fun PlaceTagChip(text: String, selected: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (selected) LIcon(Lucide.Check, 13.dp, Mine.OnAccent, strokeWidth = 2.5f)
+            if (selected) MineIcon(Phosphor.CheckBold, 13.dp, Mine.OnAccent)
             Txt(text, MineType.Footnote.w(600), if (selected) Mine.OnAccent else Mine.Ink1)
         }
     }
@@ -770,11 +795,11 @@ fun S35Voice() {
     }
     SettingsPage("Voice", "Talk to Mine hands-free. Say “stop” or tap × to end.") {
         if (!p.micGranted) {
-            StatusCard("Microphone access needed", "Voice and listening can't hear you yet.", Tone.Warn, Lucide.Mic, "Allow",
+            StatusCard("Microphone access needed", "Voice and listening can't hear you yet.", Tone.Warn, Phosphor.Mic, "Allow",
                 { dispatch(MineAction.RequestPermission(android.Manifest.permission.RECORD_AUDIO)) })
         }
         Section {
-            ActionRow("Start a voice conversation", Lucide.AudioLines, divider = false) {
+            ActionRow("Start a voice conversation", Phosphor.Waveform, divider = false) {
                 dispatch(MineAction.Navigate(ScreenId.S15))
                 dispatch(MineAction.StartVoice)
             }
@@ -830,7 +855,7 @@ fun S36Listening() {
             StatusCard(
                 "Mine can't tell your voice apart yet",
                 "Until it learns your voice, it may treat other people (or the TV) as you. It takes about a minute.",
-                Tone.Warn, Lucide.Mic, "Teach my voice", { dispatch(MineAction.Navigate(ScreenId.S42)) },
+                Tone.Warn, Phosphor.Mic, "Teach my voice", { dispatch(MineAction.Navigate(ScreenId.S42)) },
             )
             Spacer(Modifier.height(10.dp))
         }
@@ -838,14 +863,14 @@ fun S36Listening() {
             StatusCard(
                 "Keep listening when the screen is off",
                 "Android's battery saver can stop Mine in the background. Allow Mine to run unrestricted.",
-                Tone.Neutral, Lucide.Zap, "Allow", { dispatch(MineAction.RequestBatteryExemption) },
+                Tone.Neutral, Phosphor.Lightning, "Allow", { dispatch(MineAction.RequestBatteryExemption) },
             )
             Spacer(Modifier.height(10.dp))
         }
         Section(footer = "Audio is processed on this phone and discarded. Only the commitments you approve are kept.") {
             SwitchRow("Ambient listening", ambientDetail, !paused, divider = !paused) { dispatch(MineAction.ToggleSetting(SettingKey.ambientListeningPaused)) }
             if (!paused) {
-                ActionRow("Remember the last 2 minutes", Lucide.Clock) { dispatch(MineAction.Engine(UiAction.BookmarkAmbientLast2Min)) }
+                ActionRow("Remember the last 2 minutes", Phosphor.Clock) { dispatch(MineAction.Engine(UiAction.BookmarkAmbientLast2Min)) }
                 NavRow("Review what was heard", "${e.ambientReportItems.count { it.state == "pending" }} waiting · ${p.heard.size} notifications", divider = false) {
                     dispatch(MineAction.Navigate(ScreenId.S37))
                 }
@@ -859,15 +884,15 @@ fun S36Listening() {
 
         SectionHeader("Read notifications aloud")
         if (s.enabled && !p.notificationAccess) {
-            StatusCard("Allow notification access", "Android asks once. Mine only reads notifications while listening is on.", Tone.Warn, Lucide.Bell, "Open settings",
+            StatusCard("Allow notification access", "Android asks once. Mine only reads notifications while listening is on.", Tone.Warn, Phosphor.Bell, "Open settings",
                 { dispatch(MineAction.OpenNotificationAccess) })
             Spacer(Modifier.height(10.dp))
         } else if (s.enabled && paused && !s.independent) {
-            StatusCard("Waiting for listening", "Notifications are read only while ambient listening is on. Or turn on “Without listening” below.", Tone.Neutral, Lucide.Info, "Turn listening on",
+            StatusCard("Waiting for listening", "Notifications are read only while ambient listening is on. Or turn on “Without listening” below.", Tone.Neutral, Phosphor.Info, "Turn listening on",
                 { dispatch(MineAction.SetAmbientListening(true)) })
             Spacer(Modifier.height(10.dp))
         } else if (s.enabled && s.independent && s.allowedPackages.isEmpty()) {
-            StatusCard("Pick the apps to read", "Nothing is read until you choose apps. Start with the ones people message you on.", Tone.Warn, Lucide.Bell, "Choose apps",
+            StatusCard("Pick the apps to read", "Nothing is read until you choose apps. Start with the ones people message you on.", Tone.Warn, Phosphor.Bell, "Choose apps",
                 { dispatch(MineAction.Navigate(ScreenId.S43)) })
             Spacer(Modifier.height(10.dp))
         }
@@ -899,7 +924,7 @@ fun S36Listening() {
                 SwitchRow("Turn plans into suggestions", "“Call me at 6” becomes something to review", s.captureSuggestions) {
                     dispatch(MineAction.SetNotificationReading(s.copy(captureSuggestions = it)))
                 }
-                ActionRow("Hear an example", Lucide.Volume2, divider = false) { dispatch(MineAction.TestNotificationVoice) }
+                ActionRow("Hear an example", Phosphor.Speaker, divider = false) { dispatch(MineAction.TestNotificationVoice) }
             }
         }
         if (s.enabled) {
@@ -942,17 +967,24 @@ fun S36Listening() {
             ) { dispatch(MineAction.EnrollReset); dispatch(MineAction.Navigate(ScreenId.S42)) }
             val pipe = p.ambientPipeline
             val last = pipe.lastScore
+            val devMode = mineSelect { it.devMode }
+            val bandLabel = last?.let { com.anchor.core.ambient.VoiceMatch.bandFor(it, pipe.lastTLo, pipe.lastTHi).label }
             ValueRow(
                 "Voice check",
                 if (last == null) "Speak near the phone while listening"
-                else "${if (pipe.lastLabel == "user") "You" else "Someone else"} · ${(last * 100).toInt()}% match",
+                else buildString {
+                    append(if (pipe.lastLabel == "user") "You" else "Someone else")
+                    append(" · ")
+                    append(bandLabel)
+                    if (devMode) append(" (${"%.3f".format(java.util.Locale.ROOT, last)})")
+                },
                 detail = "Heard so far: ${pipe.userSegments} from you, ${pipe.otherSegments} from others · ${pipe.windowsTranscribed} conversations kept, ${pipe.windowsDropped} skipped",
                 divider = false,
             )
         }
 
         Section("Privacy") {
-            ActionRow(if (confirmDelete) "Tap again to delete all listening data" else "Delete all listening data", Lucide.Trash2, tint = Mine.Urgent, divider = false) {
+            ActionRow(if (confirmDelete) "Tap again to delete all listening data" else "Delete all listening data", Phosphor.Trash, tint = Mine.Urgent, divider = false) {
                 if (confirmDelete) { dispatch(MineAction.Engine(UiAction.DeleteAllAmbientData)); confirmDelete = false } else confirmDelete = true
             }
         }
@@ -980,7 +1012,7 @@ private fun SpeechToTextSection() {
     SectionHeader("Speech to text")
     val warning = pipe.sttWarning ?: if (mode != com.anchor.core.ambient.AmbientSttMode.DEVICE && keyCount == 0) com.anchor.core.ambient.AmbientSttPlanner.NO_KEY_WARNING else null
     if (warning != null) {
-        StatusCard("NVIDIA key needed", warning, Tone.Warn, Lucide.TriangleAlert)
+        StatusCard("NVIDIA key needed", warning, Tone.Warn, Phosphor.Warning)
         Spacer(Modifier.height(10.dp))
     }
     GroupedSurface {
@@ -1004,11 +1036,11 @@ private fun SpeechToTextSection() {
                 detail = "Rotated like your chat keys: a key that's rate-limited sits out a minute.",
             )
             FieldRow("Add keys", draft, { draft = it }, "nvapi-… (several: separate with spaces)", secret = true)
-            ActionRow("Save keys for Whisper", Lucide.Check, enabled = draft.isNotBlank()) {
+            ActionRow("Save keys for Whisper", Phosphor.Check, enabled = draft.isNotBlank()) {
                 dispatch(MineAction.SaveWhisperKeys(draft.split(Regex("[\\s,;]+"))))
                 draft = ""
             }
-            if (ownKeys > 0) ActionRow("Remove Whisper keys", Lucide.Trash2, tint = Mine.Urgent) { dispatch(MineAction.SaveWhisperKeys(emptyList())) }
+            if (ownKeys > 0) ActionRow("Remove Whisper keys", Phosphor.Trash, tint = Mine.Urgent) { dispatch(MineAction.SaveWhisperKeys(emptyList())) }
         }
         SwitchRow(
             "Use your AI to understand conversations",
@@ -1088,8 +1120,8 @@ fun S37Heard() {
                                     onClick = { dispatch(MineAction.SaveHeardSuggestion(h.id)) },
                                     modifier = Modifier.height(30.dp).background(Mine.Surface3, CircleShape).padding(horizontal = 10.dp),
                                 ) { Txt("Suggest", MineType.Caption.w(600), Mine.Ink1) }
-                                h.spoken -> LIcon(Lucide.Volume2, 15.dp, Mine.Ink3)
-                                h.holdReason == SkipReason.QUIET_HOURS -> LIcon(Lucide.MoonStar, 15.dp, Mine.Ink4)
+                                h.spoken -> MineIcon(Phosphor.Speaker, 15.dp, Mine.Ink3)
+                                h.holdReason == SkipReason.QUIET_HOURS -> MineIcon(Phosphor.MoonStars, 15.dp, Mine.Ink4)
                                 else -> Unit
                             }
                         },
@@ -1187,7 +1219,7 @@ fun S40Insights() {
     LaunchedEffect(Unit) { dispatch(MineAction.Engine(UiAction.LoadInsights(7))) }
     SettingsPage("Your week", "What you got done, and when you do your best work.") {
         if (report == null) {
-            EmptyHint(Lucide.ChartNoAxesColumn, "Gathering your week", "Insights appear once you've added and finished a few things.")
+            EmptyHint(Phosphor.ChartBar, "Gathering your week", "Insights appear once you've added and finished a few things.")
             return@SettingsPage
         }
         val w = report.weeklyReview
@@ -1212,9 +1244,10 @@ fun S40Insights() {
                     drawRoundRect(accent, Offset(x, size.height - h), Size(bw, h), CornerRadius(6.dp.toPx()))
                 }
             }
+            val locale = LocalLocale.current.platformLocale
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 w.dailyBars.forEach { b ->
-                    val d = runCatching { java.time.LocalDate.parse(b.dayKey).dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, java.util.Locale.getDefault()) }.getOrDefault("·")
+                    val d = runCatching { java.time.LocalDate.parse(b.dayKey).dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, locale) }.getOrDefault("·")
                     Txt(d, MineType.Caption, Mine.Ink3)
                 }
             }
@@ -1274,8 +1307,12 @@ fun BootRecoveryScreen(error: String) {
     val dispatch = mineDispatch()
     val keystoreLost = error == "KEYSTORE_LOST"
     var confirm by remember { mutableStateOf(false) }
+    var pickedBackup by remember { mutableStateOf<String?>(null) }
     val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) dispatch(MineAction.ShowToast("Open Mine after resetting, then restore from Settings → Backup"))
+        if (uri != null) {
+            pickedBackup = uri.lastPathSegment ?: "backup file"
+            dispatch(MineAction.ShowToast("Backup found (${pickedBackup}). Reset Mine below, then import it in Settings → Backup."))
+        }
     }
     Column(
         Modifier.fillMaxSize().background(Mine.Canvas).statusBarsPadding().navigationBarsPadding().padding(24.dp),
@@ -1284,7 +1321,7 @@ fun BootRecoveryScreen(error: String) {
         Spacer(Modifier.height(24.dp))
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(52.dp).background(Mine.Urgent.copy(alpha = 0.14f), Shapes.R16), contentAlignment = Alignment.Center) {
-                LIcon(Lucide.Lock, 24.dp, Mine.Urgent)
+                MineIcon(Phosphor.Lock, 24.dp, Mine.Urgent)
             }
             Txt(if (keystoreLost) "Mine can't unlock your data" else "Mine couldn't start", MineType.LargeTitle, Mine.Ink1)
             Txt(
@@ -1299,7 +1336,10 @@ fun BootRecoveryScreen(error: String) {
             CapsuleButton(if (confirm) "Tap again to erase and start fresh" else "Reset Mine", primary = keystoreLost) {
                 if (confirm) dispatch(MineAction.Engine(UiAction.ConfirmResetDatabase(true))) else confirm = true
             }
-            if (keystoreLost) CapsuleButton("I'll restore a backup after resetting", primary = false) { restorePicker.launch(arrayOf("*/*")) }
+            if (keystoreLost) CapsuleButton(
+                if (pickedBackup != null) "Backup ready ($pickedBackup) · Pick another" else "Check backup file before resetting",
+                primary = false,
+            ) { restorePicker.launch(arrayOf("*/*")) }
         }
     }
 }
@@ -1313,7 +1353,7 @@ fun LockScreen(onUnlock: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(64.dp).background(Mine.Surface2, CircleShape), contentAlignment = Alignment.Center) { LIcon(Lucide.Lock, 26.dp, Mine.Ink1) }
+        Box(Modifier.size(64.dp).background(Mine.Surface2, CircleShape), contentAlignment = Alignment.Center) { MineIcon(Phosphor.Lock, 26.dp, Mine.Ink1) }
         Spacer(Modifier.height(18.dp))
         Txt("Mine is locked", MineType.Title, Mine.Ink1)
         Spacer(Modifier.height(6.dp))
@@ -1350,12 +1390,57 @@ fun ProviderImportPrompt() {
     }
 }
 
+/** One-time changelog sheet shown when a new app version first opens after upgrading. */
+@Composable
+fun UpdateChangelogPrompt() {
+    val dispatch = mineDispatch()
+    val popup = mineSelect { it.platform.updateChangelogPopup } ?: return
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.50f))
+            .tap { dispatch(MineAction.DismissUpdateChangelog) },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Mine.Surface1, Shapes.SheetTop)
+                .navigationBarsPadding()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Txt("What's new in ${popup.versionName}", MineType.Title, Mine.Ink1, Modifier.weight(1f))
+                Txt("Updated", MineType.Caption.w(600), Mine.Settled)
+            }
+            if (popup.loading) {
+                Txt("Loading release notes…", MineType.Callout, Mine.Ink3)
+            } else {
+                Box(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    com.mine.companion.ui.primitives.MarkdownText(popup.notes, MineType.Footnote, Mine.Ink2)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CapsuleButton("Release history", Modifier.weight(1f), primary = false) {
+                    dispatch(MineAction.OpenUpdatesFromChangelog)
+                }
+                CapsuleButton("Got it", Modifier.weight(1f)) {
+                    dispatch(MineAction.DismissUpdateChangelog)
+                }
+            }
+        }
+    }
+}
+
 /* =============================== S46 Updates & changelog =============================== */
 
 @Composable
 fun S46Updates() {
     val dispatch = mineDispatch()
     val u by com.anchor.mine.update.UpdateManager.state.collectAsState()
+    val installedNotes = mineSelect { it.platform.installedChangelog }
     val unseen = mineSelect { it.engine.profile.prefs["ui.changelog_unseen"] == "1" }
     LaunchedEffect(Unit) {
         if (unseen) dispatch(MineAction.Engine(UiAction.SetPref("ui.changelog_unseen", "0")))
@@ -1367,21 +1452,21 @@ fun S46Updates() {
         when {
             avail != null && u.readyApk != null -> StatusCard(
                 "Mine ${avail.versionName} is ready to install", "Downloaded and verified: right checksum, same signing key as this app.",
-                Tone.Good, Lucide.Download, if (u.installing) "Installing…" else "Install", { dispatch(MineAction.InstallUpdate) },
+                Tone.Good, Phosphor.Download, if (u.installing) "Installing…" else "Install", { dispatch(MineAction.InstallUpdate) },
             )
             avail != null && u.downloading -> StatusCard(
-                "Downloading Mine ${avail.versionName}", "${(u.progress * 100).toInt()}% of ${mbLabel(avail.apkBytes)}", Tone.Neutral, Lucide.Download,
+                "Downloading Mine ${avail.versionName}", "${(u.progress * 100).toInt()}% of ${mbLabel(avail.apkBytes)}", Tone.Neutral, Phosphor.Download,
             )
             avail != null -> StatusCard(
                 "Mine ${avail.versionName} is available", "${mbLabel(avail.apkBytes)}. You're on ${com.anchor.mine.update.UpdateManager.currentName}.",
-                Tone.Good, Lucide.Download, "Download", { dispatch(MineAction.DownloadUpdate) },
+                Tone.Good, Phosphor.Download, "Download", { dispatch(MineAction.DownloadUpdate) },
             )
-            u.error != null -> StatusCard("Couldn't check", u.error, Tone.Warn, Lucide.TriangleAlert, "Try again", { dispatch(MineAction.CheckUpdates) })
+            u.error != null -> StatusCard("Couldn't check", u.error, Tone.Warn, Phosphor.Warning, "Try again", { dispatch(MineAction.CheckUpdates) })
         }
         Section {
             ValueRow("This version", "${com.anchor.mine.update.UpdateManager.currentName} (${com.anchor.mine.update.UpdateManager.currentCode})")
             ValueRow("Last checked", if (u.lastChecked > 0) fmt.format(Date(u.lastChecked)) else "Not yet")
-            ActionRow("Check now", Lucide.RefreshCw, busy = u.checking, divider = avail != null) { dispatch(MineAction.CheckUpdates) }
+            ActionRow("Check now", Phosphor.Refresh, busy = u.checking, divider = avail != null) { dispatch(MineAction.CheckUpdates) }
             if (avail != null) ActionRow("Skip this version", tint = Mine.Ink2, divider = false) { dispatch(MineAction.SkipUpdate) }
         }
         SectionFooter("Mine checks at most once a day when you open it, and never downloads without asking. Android shows its own install prompt.")
@@ -1389,8 +1474,17 @@ fun S46Updates() {
         if (u.history.isEmpty()) {
             GroupedSurface {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Txt("In this version", MineType.Callout.w(600), Mine.Ink1)
-                    com.mine.companion.ui.primitives.MarkdownText(com.anchor.core.ui.WhatsNewCatalog.buildWhatsNewCard(), MineType.Footnote, Mine.Ink2)
+                    Txt("Mine ${com.anchor.mine.update.UpdateManager.currentName}", MineType.Callout.w(600), Mine.Ink1)
+                    if (!installedNotes.isNullOrBlank()) {
+                        com.mine.companion.ui.primitives.MarkdownText(installedNotes.take(4_000), MineType.Footnote, Mine.Ink2)
+                    } else {
+                        Txt(
+                            if (u.checking) "Loading changelog from GitHub…"
+                            else "No cached release notes yet. Tap Check now to load changes from GitHub.",
+                            MineType.Footnote,
+                            Mine.Ink3,
+                        )
+                    }
                 }
             }
         } else u.history.take(10).forEach { r ->

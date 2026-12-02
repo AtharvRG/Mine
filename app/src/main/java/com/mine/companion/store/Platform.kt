@@ -68,6 +68,18 @@ data class PlatformSnapshot(
     val devOffset: Int = 0,
     /** Message whose Changes sheet is open, if any. */
     val changesSheetFor: String? = null,
+    /** One-time modal changelog shown after an app update installs. */
+    val updateChangelogPopup: UpdateChangelogUi? = null,
+    /** Cached release notes for the currently installed build, for Settings -> Updates offline fallback. */
+    val installedChangelog: String? = null,
+)
+
+@Immutable
+data class UpdateChangelogUi(
+    val versionName: String,
+    val versionCode: Int,
+    val notes: String,
+    val loading: Boolean = false,
 )
 
 @Immutable
@@ -80,6 +92,12 @@ data class VoiceCheckTryUi(
     val title: String,
     /** A real comparison happened (not too short, not missing a print). */
     val counted: Boolean,
+    /** Qualitative band label (`Strong match`, `Good match`, `Doubtful match`, `Not you`). */
+    val band: String = "",
+    /** Qualitative band enum name (`strong`, `good`, `doubtful`, `not_you`). */
+    val bandKey: String = "",
+    val speechMs: Long = 0L,
+    val modelTag: String = "",
 )
 
 @Immutable
@@ -91,7 +109,7 @@ data class VoiceCheckUi(
     val last: VoiceCheckTryUi? = null,
     val tries: List<VoiceCheckTryUi> = emptyList(),
     val tLo: Float = 0.60f,
-    val tHi: Float = 0.80f,
+    val tHi: Float = 0.72f,
     val reliable: Boolean = true,
     val advice: String? = null,
     /** How well the print separates the user from the other voice, once both were tried. */
@@ -125,7 +143,14 @@ data class ModelUi(
 )
 
 @Immutable
-data class EnrollmentClipUi(val index: Int, val issues: List<String>, val ok: Boolean, val similarity: Float?)
+data class EnrollmentClipUi(
+    val index: Int,
+    val issues: List<String>,
+    val ok: Boolean,
+    val similarity: Float?,
+    val speechMs: Long = 0L,
+    val snrDb: Float? = null,
+)
 
 @Immutable
 data class EnrollmentUi(
@@ -139,6 +164,8 @@ data class EnrollmentUi(
     val verdictTitle: String? = null,
     val advice: List<String> = emptyList(),
     val consistency: Float = 0f,
+    val tLo: Float = 0.60f,
+    val tHi: Float = 0.72f,
     val neural: Boolean = false,
     val saved: Boolean = false,
 )

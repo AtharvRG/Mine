@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anchor.core.ambient.VoiceEnrollment
+import com.anchor.core.ambient.VoiceMatch
 import com.anchor.core.notifications.AppScope
 import com.anchor.core.ui.ProfileFields
 import com.anchor.core.ui.UiAction
@@ -51,8 +52,8 @@ import com.mine.companion.store.mineDispatch
 import com.mine.companion.store.mineSelect
 import com.mine.companion.ui.fx.AgentState
 import com.mine.companion.ui.fx.Orb
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.GroupRow
 import com.mine.companion.ui.primitives.GroupedSurface
 import com.mine.companion.ui.primitives.MineField
@@ -78,6 +79,7 @@ fun S42VoiceEnrollment() {
     val dispatch = mineDispatch()
     val en = mineSelect { it.platform.enrollment }
     val p = mineSelect { it.platform }
+    val devMode = mineSelect { it.devMode }
     val onboarding = mineSelect { !it.onboardingDone }
     val count = VoiceEnrollment.RECOMMENDED_CLIPS
     val recording = en.phase == "recording"
@@ -98,7 +100,7 @@ fun S42VoiceEnrollment() {
         StatusCard(
             "Find a quiet place first",
             "No TV, music or people talking. Hold the phone about a hand's length away and read each sentence clearly, at your normal volume.",
-            Tone.Warn, Lucide.Info,
+            Tone.Warn, Phosphor.Info,
         )
         if (!p.speakerModelInstalled || !p.vadInstalled) {
             Spacer(Modifier.height(10.dp))
@@ -109,7 +111,7 @@ fun S42VoiceEnrollment() {
                     if (!p.vadInstalled) append("Silero VAD trims silence. ")
                     append("Without them Mine uses a rough fallback.")
                 },
-                Tone.Neutral, Lucide.Download, "Models", { dispatch(MineAction.Navigate(ScreenId.S44)) },
+                Tone.Neutral, Phosphor.Download, "Models", { dispatch(MineAction.Navigate(ScreenId.S44)) },
             )
         }
         Spacer(Modifier.height(18.dp))
@@ -163,14 +165,18 @@ fun S42VoiceEnrollment() {
         } else {
             val good = en.verdict == "good"
             val ok = en.verdict == "okay"
+            val overallBand = VoiceMatch.bandFor(en.consistency, en.tLo, en.tHi)
             StatusCard(
                 en.verdictTitle ?: "Done",
                 buildString {
-                    append("Your clips match each other ${(en.consistency * 100).toInt()}%.")
+                    append("Consistency across clips: ${overallBand.label.lowercase()}.")
                     if (!en.neural) append(" (Rough fallback model.)")
+                    if (devMode) {
+                        append("  [cos=${"%.3f".format(java.util.Locale.ROOT, en.consistency)}, tLo=${"%.2f".format(java.util.Locale.ROOT, en.tLo)}, tHi=${"%.2f".format(java.util.Locale.ROOT, en.tHi)}]")
+                    }
                 },
                 if (good) Tone.Good else if (ok) Tone.Warn else Tone.Bad,
-                if (good) Lucide.Check else Lucide.TriangleAlert,
+                if (good) Phosphor.Check else Phosphor.Warning,
             )
             if (en.advice.isNotEmpty()) {
                 Section("What would help") {
@@ -179,9 +185,20 @@ fun S42VoiceEnrollment() {
             }
             Section("Your clips") {
                 en.clips.forEachIndexed { i, c ->
+                    val baseDetail = if (c.ok) {
+                        c.similarity?.let { sim -> VoiceMatch.bandFor(sim, en.tLo, en.tHi).label } ?: "Clean"
+                    } else c.issues.joinToString(" ")
+                    val fullDetail = if (devMode) {
+                        val metrics = buildList {
+                            c.similarity?.let { add("cos=${"%.3f".format(java.util.Locale.ROOT, it)}") }
+                            if (c.speechMs > 0L) add("${c.speechMs}ms")
+                            c.snrDb?.let { add("SNR=${it.toInt()}dB") }
+                        }.joinToString(" · ")
+                        if (metrics.isNotEmpty()) "$baseDetail · $metrics" else baseDetail
+                    } else baseDetail
                     GroupRow(
                         title = "Sentence ${c.index + 1}",
-                        detail = if (c.ok) c.similarity?.let { "Sounds like you · ${(it * 100).toInt()}%" } ?: "Good" else c.issues.joinToString(" "),
+                        detail = fullDetail,
                         divider = i < en.clips.lastIndex,
                         trailing = {
                             Txt("Redo", MineType.Footnote.w(600), Mine.Accent, Modifier.tap { dispatch(MineAction.EnrollRedo(c.index)) }.padding(8.dp))
@@ -220,6 +237,7 @@ fun S42VoiceEnrollment() {
 private fun VoiceCheckSection() {
     val dispatch = mineDispatch()
     val vc = mineSelect { it.platform.voiceCheck }
+    val devMode = mineSelect { it.devMode }
     val recording = vc.phase == "recording"
     val analysing = vc.phase == "analysing"
     Section("Check it's you", footer = "Nothing is saved: each try is scored in memory and thrown away.") {
@@ -240,7 +258,19 @@ private fun VoiceCheckSection() {
                     Box(Modifier.fillMaxWidth(lvl.coerceIn(0.02f, 1f)).height(4.dp).background(Mine.Accent, CircleShape))
                 }
             }
-            vc.last?.takeIf { it.counted && !recording }?.let { t -> MatchMeter(t.score, vc.tLo, vc.tHi, t.other) }
+            vc.last?.takeIf { it.counted && !recording }?.let { t ->
+                MatchMeter(
+                    score = t.score,
+                    tLo = vc.tLo,
+                    tHi = vc.tHi,
+                    other = t.other,
+                    bandLabel = t.band.ifBlank { VoiceMatch.bandFor(t.score, vc.tLo, vc.tHi).label },
+                    devDetail = if (devMode) {
+                        val modelLabel = if (VoiceMatch.family(t.modelTag) == VoiceMatch.Family.NEURAL) "CAM++" else "DSP"
+                        "cos=${"%.3f".format(java.util.Locale.ROOT, t.score)} · lo=${"%.2f".format(java.util.Locale.ROOT, vc.tLo)} · hi=${"%.2f".format(java.util.Locale.ROOT, vc.tHi)} · ${t.speechMs}ms · $modelLabel"
+                    } else null,
+                )
+            }
             vc.advice?.takeIf { !recording && !analysing }?.let { Txt(it, MineType.Footnote, Mine.Ink3) }
             vc.problem?.let { Txt(it, MineType.Footnote, Mine.Urgent) }
             if (vc.tries.isNotEmpty() && !recording) {
@@ -274,30 +304,44 @@ private fun VoiceCheckSection() {
     }
 }
 
-/** How close a try came: a track with the "probably" and "that's you" marks, and where it landed. */
+/** Qualitative 4-band meter showing where this utterance landed relative to calibrated thresholds. */
 @Composable
-private fun MatchMeter(score: Float, tLo: Float, tHi: Float, other: Boolean) {
-    // Similarities that matter sit between about 0.2 and 1.0; map that range onto the track.
-    fun pos(v: Float) = ((v - 0.2f) / 0.8f).coerceIn(0f, 1f)
-    val target = pos(score)
+private fun MatchMeter(
+    score: Float,
+    tLo: Float,
+    tHi: Float,
+    other: Boolean,
+    bandLabel: String,
+    devDetail: String? = null,
+) {
+    val target = VoiceMatch.meterPosition(score, tLo, tHi)
     val shown = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(score) { shown.animateTo(target, androidx.compose.animation.core.tween(620, easing = com.mine.companion.ui.theme.MineMotion.EaseOutQuint)) }
-    val good = if (other) score < tLo else score >= tLo
+    val band = VoiceMatch.bandFor(score, tLo, tHi)
+    val good = if (other) band == VoiceMatch.Band.NOT_YOU else band == VoiceMatch.Band.STRONG || band == VoiceMatch.Band.GOOD
+    val toneColor = when {
+        good -> Mine.Settled
+        !other && band == VoiceMatch.Band.DOUBTFUL -> Mine.Accent
+        else -> Mine.Urgent
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(14.dp)) {
             val w = maxWidth
             Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).background(Mine.Ink1.copy(alpha = 0.08f), CircleShape))
             Box(
                 Modifier.align(Alignment.CenterStart).fillMaxWidth(shown.value.coerceAtLeast(0.02f)).height(4.dp)
-                    .background(if (good) Mine.Settled else Mine.Urgent, CircleShape),
+                    .background(toneColor, CircleShape),
             )
-            listOf(tLo, tHi).forEach { t ->
-                Box(Modifier.align(Alignment.CenterStart).padding(start = w * pos(t)).size(width = 2.dp, height = 14.dp).background(Mine.Ink3.copy(alpha = 0.6f), CircleShape))
+            listOf(tLo, tHi, VoiceMatch.strongThreshold(tHi)).forEach { t ->
+                Box(Modifier.align(Alignment.CenterStart).padding(start = w * VoiceMatch.meterPosition(t, tLo, tHi)).size(width = 2.dp, height = 14.dp).background(Mine.Ink3.copy(alpha = 0.6f), CircleShape))
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Txt("Match ${(score * 100).toInt()}%", MineType.Caption.w(600), if (good) Mine.Settled else Mine.Urgent)
-            Txt("probably ${(tLo * 100).toInt()} \u00B7 sure ${(tHi * 100).toInt()}", MineType.Caption, Mine.Ink3)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Txt(bandLabel, MineType.Caption.w(600), toneColor)
+            Txt("Not you · Doubtful · Good · Strong", MineType.Caption, Mine.Ink3)
+        }
+        if (!devDetail.isNullOrBlank()) {
+            Txt(devDetail, MineType.Caption, Mine.Ink3)
         }
     }
 }
@@ -370,7 +414,7 @@ fun S43NotificationSources() {
         SectionHeader("Apps (${all.size})")
         GroupedSurface {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LIcon(Lucide.Search, 16.dp, Mine.Ink3)
+                MineIcon(Phosphor.Search, 16.dp, Mine.Ink3)
                 MineField(q, { q = it }, MineType.Callout, Mine.Ink1, Modifier.fillMaxWidth(), placeholder = "Find an app")
             }
         }
@@ -768,12 +812,12 @@ fun AboutYouChatCard() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LIcon(Lucide.Sparkles, 16.dp, Hex.Sky)
+            MineIcon(Phosphor.Sparkle, 16.dp, Hex.Sky)
             Column(Modifier.weight(1f)) {
                 Txt("Tell Mine about you", mineText(14.5f, 600), Hex.Bone)
                 Txt(if (ui.learned > 0) "${ui.learned} new thing${if (ui.learned == 1) "" else "s"} to review in your inbox" else "A short chat. Mine asks, you answer.", mineText(12f), Hex.Mute)
             }
-            LIcon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, 16.dp, Hex.Mute)
+            MineIcon(if (open) Phosphor.CaretDown else Phosphor.CaretRight, 16.dp, Hex.Mute)
         }
         if (open) {
             val scroll = rememberScrollState()
@@ -811,14 +855,14 @@ fun AboutYouChatCard() {
                     feel = MineMotion.Press.Icon,
                     label = "Send",
                     modifier = Modifier.size(40.dp).background(Hex.Cream, CircleShape),
-                ) { LIcon(Lucide.Send, 14.dp, Hex.Jet) }
+                ) { MineIcon(Phosphor.Send, 14.dp, Hex.Jet) }
             }
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     Modifier.background(Color.White.copy(alpha = 0.06f), CircleShape).tap(enabled = !ui.busy) { dispatch(MineAction.AboutYouSuggest) }.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    LIcon(Lucide.Sparkles, 12.dp, Hex.Sky)
+                    MineIcon(Phosphor.Sparkle, 12.dp, Hex.Sky)
                     Txt("Cook a question", mineText(12.5f, 500), Hex.Bone)
                 }
                 Txt("Edit details", mineText(12.5f, 500), Hex.Sky, Modifier.tap { dispatch(MineAction.Navigate(ScreenId.S45)) }.padding(horizontal = 8.dp, vertical = 7.dp))

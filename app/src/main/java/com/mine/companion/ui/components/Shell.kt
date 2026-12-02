@@ -54,8 +54,8 @@ import com.mine.companion.store.ScreenId
 import com.mine.companion.store.StatusChipState
 import com.mine.companion.store.mineDispatch
 import com.mine.companion.store.mineSelect
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.Fx
 import com.mine.companion.ui.primitives.FxSwap
 import com.mine.companion.ui.primitives.IconButton
@@ -362,7 +362,7 @@ fun ThumbDock(hidden: Boolean = false, modifier: Modifier = Modifier) {
             haptics = HapticKind.Tick,
             label = "Quick capture",
         ) {
-            LIcon(Lucide.Plus, 19.dp, LocalContentColor.current, strokeWidth = 1.75f)
+            MineIcon(Phosphor.Plus, 19.dp, LocalContentColor.current)
         }
     }
 }
@@ -408,7 +408,7 @@ private fun PlacesButton(inbox: Int, onTap: () -> Unit, onLongPress: () -> Unit,
                 },
             contentAlignment = Alignment.Center,
         ) {
-            LIcon(Lucide.LayoutGrid, 18.dp, Mine.Ink1, strokeWidth = 1.75f)
+            MineIcon(Phosphor.Grid, 18.dp, Mine.Ink1)
         }
         if (inbox > 0) {
             // 8dp attention dot at top/right 6dp with a 2dp surface-2 ring drawn outside it

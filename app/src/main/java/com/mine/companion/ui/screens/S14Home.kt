@@ -50,6 +50,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -73,8 +74,8 @@ import com.mine.companion.ui.components.TaskRow
 import com.mine.companion.ui.components.ThumbDock
 import com.mine.companion.ui.components.rememberPillState
 import com.mine.companion.ui.icons.IconStreakFlame
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.AnimatedColumn
 import com.mine.companion.ui.primitives.ExitMode
 import com.mine.companion.ui.primitives.Fx
@@ -376,9 +377,10 @@ fun S14Home() {
                                 )
                             }
                         }
+                        val locale = LocalLocale.current.platformLocale
                         Column(Modifier.padding(bottom = 6.dp), horizontalAlignment = Alignment.End) {
-                            Txt(now.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())), MineType.Footnote.w(500), Mine.Ink2, textAlign = TextAlign.End)
-                            Txt(now.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())), MineType.Footnote.num(), Mine.Ink3, textAlign = TextAlign.End)
+                            Txt(now.format(DateTimeFormatter.ofPattern("EEEE", locale)), MineType.Footnote.w(500), Mine.Ink2, textAlign = TextAlign.End)
+                            Txt(now.format(DateTimeFormatter.ofPattern("MMM yyyy", locale)), MineType.Footnote.num(), Mine.Ink3, textAlign = TextAlign.End)
                         }
                     }
 
@@ -459,7 +461,7 @@ fun S14Home() {
                                 title = "This week",
                                 detail = if (weekDone != null) "$weekDone done this week · $slips slipped" else "${doneItems.size} done today · $slips slipped",
                                 onClick = { dispatch(MineAction.Navigate(ScreenId.S40)) },
-                                trailing = { LIcon(Lucide.ChevronRight, 16.dp, Mine.Ink4) },
+                                trailing = { MineIcon(Phosphor.CaretRight, 16.dp, Mine.Ink4) },
                             )
                         }
                     }
@@ -566,7 +568,7 @@ fun S14Home() {
                     if (!hydrating && openItems.isEmpty()) {
                         Presence(visible = true, initial = Fx(alpha = 0f, y = 6.dp), enter = MineMotion.gentle()) {
                             Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                LIcon(Lucide.Sparkles, 20.dp, Mine.PaperInk3, strokeWidth = 1.75f)
+                                MineIcon(Phosphor.Sparkle, 20.dp, Mine.PaperInk3)
                                 Txt("Clear for today", MineType.Callout.w(500), Mine.PaperInk1, Modifier.padding(top = 12.dp))
                                 Txt("Anything you tell Mine shows up here.", MineType.Footnote, Mine.PaperInk2, Modifier.padding(top = 4.dp))
                             }
@@ -610,7 +612,7 @@ private fun QuickAddRow(onSubmit: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        LIcon(Lucide.Plus, 16.dp, Mine.PaperInk3)
+        MineIcon(Phosphor.Plus, 16.dp, Mine.PaperInk3)
         MineField(
             value = draft,
             onValueChange = { draft = it },

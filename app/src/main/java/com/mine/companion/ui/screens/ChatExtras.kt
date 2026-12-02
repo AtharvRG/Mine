@@ -45,9 +45,9 @@ import androidx.compose.ui.unit.dp
 import com.anchor.core.ui.MessageOrigin
 import com.mine.companion.store.ChatMessage
 import com.mine.companion.store.Sender
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
-import com.mine.companion.ui.icons.LucideGlyph
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.mine.companion.ui.primitives.Fx
 import com.mine.companion.ui.primitives.Presence
 import com.mine.companion.ui.primitives.tap
@@ -65,24 +65,24 @@ import kotlin.math.sign
 /* Where a message came from                                                */
 /* ======================================================================== */
 
-internal fun originGlyph(icon: MessageOrigin.Icon?): LucideGlyph = when (icon) {
-    MessageOrigin.Icon.SUNRISE -> Lucide.Sunrise
-    MessageOrigin.Icon.SUN -> Lucide.Sun
-    MessageOrigin.Icon.SUNSET -> Lucide.Sunset
-    MessageOrigin.Icon.MOON -> Lucide.MoonStar
-    MessageOrigin.Icon.BELL -> Lucide.Bell
-    MessageOrigin.Icon.BELL_OFF -> Lucide.BellOff
-    MessageOrigin.Icon.PHONE -> Lucide.Phone
-    MessageOrigin.Icon.MAP_PIN -> Lucide.MapPin
-    MessageOrigin.Icon.HOME -> Lucide.Home
-    MessageOrigin.Icon.TARGET -> Lucide.Target
-    MessageOrigin.Icon.CLOCK -> Lucide.Clock
-    MessageOrigin.Icon.COFFEE -> Lucide.Coffee
-    MessageOrigin.Icon.MIC -> Lucide.Mic
-    MessageOrigin.Icon.MESSAGE -> Lucide.MessageSquare
-    MessageOrigin.Icon.ZAP -> Lucide.Zap
-    MessageOrigin.Icon.LINK -> Lucide.History
-    MessageOrigin.Icon.SPARKLES, null -> Lucide.Sparkles
+internal fun originGlyph(icon: MessageOrigin.Icon?): ImageVector = when (icon) {
+    MessageOrigin.Icon.SUNRISE -> Phosphor.Sunrise
+    MessageOrigin.Icon.SUN -> Phosphor.Sun
+    MessageOrigin.Icon.SUNSET -> Phosphor.Sunset
+    MessageOrigin.Icon.MOON -> Phosphor.MoonStars
+    MessageOrigin.Icon.BELL -> Phosphor.Bell
+    MessageOrigin.Icon.BELL_OFF -> Phosphor.BellOff
+    MessageOrigin.Icon.PHONE -> Phosphor.Phone
+    MessageOrigin.Icon.MAP_PIN -> Phosphor.MapPin
+    MessageOrigin.Icon.HOME -> Phosphor.Home
+    MessageOrigin.Icon.TARGET -> Phosphor.Target
+    MessageOrigin.Icon.CLOCK -> Phosphor.Clock
+    MessageOrigin.Icon.COFFEE -> Phosphor.Coffee
+    MessageOrigin.Icon.MIC -> Phosphor.Mic
+    MessageOrigin.Icon.MESSAGE -> Phosphor.Chat
+    MessageOrigin.Icon.ZAP -> Phosphor.Lightning
+    MessageOrigin.Icon.LINK -> Phosphor.History
+    MessageOrigin.Icon.SPARKLES, null -> Phosphor.Sparkle
 }
 
 /** Accent per origin: warm for the day's rhythm, cool for everything Mine noticed. */
@@ -105,7 +105,7 @@ internal fun OriginHeader(title: String, icon: MessageOrigin.Icon?) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        LIcon(originGlyph(icon), 11.dp, tint)
+        MineIcon(originGlyph(icon), 11.dp, tint)
         Txt(title, mineText(11.5f, 600, tracking = 0.01f), tint)
     }
 }
@@ -121,13 +121,13 @@ internal fun UserMessageTags(originTitle: String?, originIcon: MessageOrigin.Ico
     ) {
         if (originTitle != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                LIcon(originGlyph(originIcon), 10.dp, Hex.Mute)
+                MineIcon(originGlyph(originIcon), 10.dp, Hex.Mute)
                 Txt(originTitle, mineText(11f, 500), Hex.Mute)
             }
         }
         if (edited) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                LIcon(Lucide.Pencil, 10.dp, Hex.Mute)
+                MineIcon(Phosphor.Pencil, 10.dp, Hex.Mute)
                 Txt("Edited", mineText(11f, 500), Hex.Mute)
             }
         }
@@ -160,9 +160,9 @@ internal fun BridgeCard(lines: List<ChatMessage>) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LIcon(Lucide.History, 12.dp, Hex.Mute)
+                MineIcon(Phosphor.History, 12.dp, Hex.Mute)
                 Txt("Continued from yesterday", mineText(11.5f, 600, tracking = 0.01f), Hex.Mute, Modifier.weight(1f))
-                if (lines.size > 2) LIcon(if (open) Lucide.ChevronUp else Lucide.ChevronDown, 12.dp, Hex.Mute)
+                if (lines.size > 2) MineIcon(if (open) Phosphor.CaretUp else Phosphor.CaretDown, 12.dp, Hex.Mute)
             }
             shown.forEach { m ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -204,7 +204,7 @@ internal fun EditBar(original: String, laterTurns: Int, onCancel: () -> Unit) {
             Box(Modifier.width(3.dp).height(52.dp).background(Hex.Gold))
             Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LIcon(Lucide.Pencil, 11.dp, Hex.Gold)
+                    MineIcon(Phosphor.Pencil, 11.dp, Hex.Gold)
                     Txt("Editing your message", mineText(11.5f, 600), Hex.Gold)
                 }
                 Txt(
@@ -219,7 +219,7 @@ internal fun EditBar(original: String, laterTurns: Int, onCancel: () -> Unit) {
                 Txt(original.replace('\n', ' '), mineText(11.5f), Hex.Mute, maxLines = 1)
             }
             Box(Modifier.size(36.dp).tap(onClick = onCancel).semantics { contentDescription = "Cancel edit" }, contentAlignment = Alignment.Center) {
-                LIcon(Lucide.X, 14.dp, Hex.Mute)
+                MineIcon(Phosphor.Close, 14.dp, Hex.Mute)
             }
         }
     }
@@ -356,7 +356,7 @@ internal fun DayPullHint(state: DayPullState, atTop: Boolean, label: String?) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            LIcon(if (atTop) Lucide.ChevronUp else Lucide.ChevronDown, 12.dp, if (ready) Hex.Bone else Hex.Mute)
+            MineIcon(if (atTop) Phosphor.CaretUp else Phosphor.CaretDown, 12.dp, if (ready) Hex.Bone else Hex.Mute)
             Txt(if (ready) "Release for $label" else "Pull for $label", mineText(12f, 500), if (ready) Hex.Bone else Hex.Mute)
         }
     }

@@ -132,7 +132,8 @@ fun mineReducer(state: MineUiState, action: MineAction, now: Long = System.curre
         )
         is MineAction.RememberMessage, is MineAction.OpenChanges,
         MineAction.LoadGraph, MineAction.LoadDbTables, is MineAction.LoadDbRows,
-        MineAction.RequestBatteryExemption, MineAction.CheckUpdates, MineAction.DownloadUpdate, MineAction.InstallUpdate, MineAction.SkipUpdate -> state
+        MineAction.RequestBatteryExemption, MineAction.CheckUpdates, MineAction.DownloadUpdate, MineAction.InstallUpdate, MineAction.SkipUpdate,
+        MineAction.DismissUpdateChangelog, MineAction.OpenUpdatesFromChangelog -> state
 
         // Optimistic bubble: the engine stores the real one and replaces this within a frame or two.
         is MineAction.SendChatMessage -> {

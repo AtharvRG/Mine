@@ -156,7 +156,9 @@ private class MicAnalyser(private val fftSize: Int = 256, private val smoothing:
 
 private class WaveState {
     var staticBars = FloatArray(0)
+    var barCountUsed = 0
     var lastActive = FloatArray(0)
+    var lastActiveSize = 0
     var transition = 0f
     var processingTime = 0f
     var fadeProgress = 0f
@@ -164,6 +166,18 @@ private class WaveState {
     var lastUpdateMs = 0L
     var widthPx = 0f
     val freq = IntArray(128)
+
+    fun ensureBars(count: Int): FloatArray {
+        if (staticBars.size < count) staticBars = FloatArray(count)
+        barCountUsed = count
+        return staticBars
+    }
+
+    fun snapshotActive() {
+        if (lastActive.size < barCountUsed) lastActive = FloatArray(barCountUsed)
+        if (barCountUsed > 0) System.arraycopy(staticBars, 0, lastActive, 0, barCountUsed)
+        lastActiveSize = barCountUsed
+    }
 }
 
 /**
@@ -222,7 +236,7 @@ fun LiveWaveform(
             state.processingTime = 0f
             state.transition = 0f
         } else if (!active && !processing) {
-            state.fading = state.staticBars.isNotEmpty()
+            state.fading = state.barCountUsed > 0
             state.fadeProgress = 0f
         }
         while (latestActive || latestProcessing || state.fading) {
@@ -235,31 +249,32 @@ fun LiveWaveform(
                 if (proc && !act) {
                     state.processingTime += 0.03f
                     state.transition = min(1f, state.transition + 0.02f)
-                    val barCount = floor(w / stepPx).toInt()
-                    val half = barCount / 2
-                    val out = FloatArray(barCount)
+                    val barCount = max(0, floor(w / stepPx).toInt())
+                    val half = max(1, barCount / 2)
+                    val out = state.ensureBars(barCount)
+                    val t = state.processingTime
+                    val invHalf = 1f / half
                     for (i in 0 until barCount) {
-                        val norm = (i - half).toFloat() / max(1, half)
+                        val norm = (i - half) * invHalf
                         val center = 1f - abs(norm) * 0.4f
-                        val t = state.processingTime
                         val wave = sin(t * 1.5f + norm * 3f) * 0.25f + sin(t * 0.8f - norm * 2f) * 0.2f + cos(t * 2f + norm) * 0.15f
                         val pv = (0.2f + wave) * center
                         var v = pv
-                        val last = state.lastActive
-                        if (last.isNotEmpty() && state.transition < 1f) {
-                            val lv = last[min(i, last.size - 1)]
+                        if (state.lastActiveSize > 0 && state.transition < 1f) {
+                            val lv = state.lastActive[min(i, state.lastActiveSize - 1)]
                             v = lv * (1f - state.transition) + pv * state.transition
                         }
                         out[i] = v.coerceIn(0.05f, 1f)
                     }
-                    state.staticBars = out
                 } else if (!act && !proc && state.fading) {
                     state.fadeProgress += 0.03f
                     if (state.fadeProgress < 1f) {
                         val f = 1f - state.fadeProgress
-                        state.staticBars = FloatArray(state.staticBars.size) { state.staticBars[it] * f }
+                        for (i in 0 until state.barCountUsed) {
+                            state.staticBars[i] *= f
+                        }
                     } else {
-                        state.staticBars = FloatArray(0)
+                        state.barCountUsed = 0
                         state.fading = false
                     }
                 }
@@ -267,44 +282,47 @@ fun LiveWaveform(
                 if (act && nowMs - state.lastUpdateMs > updateRateMs) {
                     state.lastUpdateMs = nowMs
                     val barCount = max(8, floor(w / stepPx).toInt())
-                    val half = barCount / 2
+                    val half = max(1, barCount / 2)
                     val t = nowMs * 0.0045f
-                    val bars = ArrayList<Float>(barCount)
+                    val out = state.ensureBars(barCount)
                     val ext = latestLevel
+                    val invHalf = 1f / half
                     if (ext != null) {
                         // Shape the single level into a centred voice envelope with natural motion.
                         val lv = ext().coerceIn(0f, 1f)
                         for (i in 0 until barCount) {
-                            val norm = (i - half).toFloat() / max(1, half)
+                            val norm = (i - half) * invHalf
                             val env = max(0.12f, 1f - abs(norm) * 0.85f)
                             val wobble = 0.65f + 0.25f * sin(t * 2.6f + abs(norm) * 5f) + 0.1f * cos(t * 4.1f - i * 0.5f)
-                            bars += max(0.08f, min(1f, (0.1f + lv * sensitivity * 1.4f) * env * wobble))
+                            out[i] = max(0.08f, min(1f, (0.1f + lv * sensitivity * 1.4f) * env * wobble))
                         }
                     } else if (micOn[0]) {
                         analyser.byteFrequencyData(state.freq)
                         val start = floor(analyser.binCount * 0.05f).toInt()
-                        val end = floor(analyser.binCount * 0.4f).toInt()
-                        val relevant = state.freq.copyOfRange(start, end)
-                        val maxCheck = relevant.maxOrNull() ?: 0
-                        fun value(i: Int): Float {
-                            val idx = floor(i.toFloat() / max(1, half) * relevant.size).toInt().coerceIn(0, relevant.size - 1)
-                            val raw = if (maxCheck > 4) relevant[idx] / 255f * sensitivity
-                            else (1f - i.toFloat() / max(1, half)) * (0.38f + 0.32f * sin(t * 2.1f + i * 0.55f) + 0.18f * cos(t * 3.4f - i * 0.3f))
-                            return min(1f, max(0.08f, raw))
+                        val end = floor(analyser.binCount * 0.4f).toInt().coerceAtLeast(start + 1)
+                        val span = end - start
+                        var maxCheck = 0
+                        for (k in start until end) if (state.freq[k] > maxCheck) maxCheck = state.freq[k]
+                        val fillHalf = barCount / 2
+                        for (j in 0 until fillHalf) {
+                            val idx = start + floor(j * invHalf * span).toInt().coerceIn(0, span - 1)
+                            val raw = if (maxCheck > 4) state.freq[idx] / 255f * sensitivity
+                            else (1f - j * invHalf) * (0.38f + 0.32f * sin(t * 2.1f + j * 0.55f) + 0.18f * cos(t * 3.4f - j * 0.3f))
+                            val v = min(1f, max(0.08f, raw))
+                            out[fillHalf - 1 - j] = v
+                            out[fillHalf + j] = v
                         }
-                        for (i in half - 1 downTo 0) bars += value(i)
-                        for (i in 0 until half) bars += value(i)
+                        if (fillHalf * 2 < barCount) out[barCount - 1] = out[max(0, barCount - 2)]
                     } else {
                         // graceful synthetic cadence while awaiting / without mic permission
                         for (i in 0 until barCount) {
-                            val norm = (i - half).toFloat() / max(1, half)
+                            val norm = (i - half) * invHalf
                             val env = max(0.15f, 1f - abs(norm) * 0.78f)
                             val v = env * (0.42f + 0.28f * sin(t * 2.3f + abs(norm) * 4.2f) + 0.2f * cos(t * 3.7f - i * 0.4f))
-                            bars += max(0.08f, min(1f, v))
+                            out[i] = max(0.08f, min(1f, v))
                         }
                     }
-                    state.staticBars = bars.toFloatArray()
-                    state.lastActive = state.staticBars
+                    state.snapshotActive()
                 }
                 frame.longValue = nanos
             }
@@ -330,7 +348,7 @@ fun LiveWaveform(
 
         val base = baseBarHeight.toPx()
         val r = barRadius.toPx()
-        for (i in 0 until min(barCount, data.size)) {
+        for (i in 0 until min(barCount, state.barCountUsed)) {
             val value = if (data[i] == 0f) 0.1f else data[i]
             val x = i * step
             val bh = max(base, value * size.height * 0.8f)

@@ -56,8 +56,8 @@ import androidx.compose.ui.unit.dp
 import com.mine.companion.store.ItemType
 import com.mine.companion.store.MineItem
 import com.mine.companion.store.TriggerType
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.StrikeText
 import com.mine.companion.ui.primitives.tap
 import com.mine.companion.ui.theme.LocalReducedMotion
@@ -110,6 +110,7 @@ fun TaskRow(
     var ticked by remember { mutableStateOf(false) }
     val x = remember { mutableFloatStateOf(0f) }
     val raw = remember { floatArrayOf(0f) }
+    val pastThreshold = remember { booleanArrayOf(false) }
     val anim = remember { arrayOfNulls<Job>(1) }
     val complete by rememberUpdatedState(onComplete)
     val snooze by rememberUpdatedState(onSnooze)
@@ -133,7 +134,13 @@ fun TaskRow(
 
     val dragState = rememberDraggableState { d ->
         raw[0] += d
-        x.floatValue = raw[0] * 0.5f // dragElastic 0.5 against [0, 0] constraints
+        val next = raw[0] * 0.5f // dragElastic 0.5 against [0, 0] constraints
+        x.floatValue = next
+        val crossed = kotlin.math.abs(next) >= commitPx
+        if (crossed != pastThreshold[0]) {
+            pastThreshold[0] = crossed
+            if (crossed) haptics.detent() else haptics.releaseDetent()
+        }
     }
 
     val prev = item.strikethroughHistory.lastOrNull()?.substringBefore(',')
@@ -158,7 +165,7 @@ fun TaskRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                LIcon(Lucide.Check, 16.dp, Mine.Settled, strokeWidth = 2.5f)
+                MineIcon(Phosphor.CheckBold, 16.dp, Mine.Settled)
                 Txt("Done", MineType.Footnote.w(600), Mine.Settled)
             }
             Row(
@@ -167,7 +174,7 @@ fun TaskRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Txt("Tomorrow", MineType.Footnote.w(600), Mine.PaperInk2)
-                LIcon(Lucide.MoonStar, 16.dp, Mine.PaperInk2, strokeWidth = 2f)
+                MineIcon(Phosphor.MoonStars, 16.dp, Mine.PaperInk2)
             }
         }
 
@@ -185,6 +192,7 @@ fun TaskRow(
                     onDragStarted = {
                         anim[0]?.cancel()
                         raw[0] = x.floatValue / 0.5f
+                        pastThreshold[0] = kotlin.math.abs(x.floatValue) >= commitPx
                     },
                     onDragStopped = { v ->
                         val dx = x.floatValue + v * 0.12f
@@ -333,7 +341,7 @@ fun DoneRow(item: MineItem, onUndo: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(20.dp).background(Mine.PaperInk1, Shapes.R7), contentAlignment = Alignment.Center) {
-            LIcon(Lucide.Check, 12.dp, Mine.Paper, strokeWidth = 3f)
+            MineIcon(Phosphor.CheckBold, 12.dp, Mine.Paper)
         }
         StrikeText(
             item.title, MineType.Callout, Mine.PaperInk3,

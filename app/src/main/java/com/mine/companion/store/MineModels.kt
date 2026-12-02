@@ -434,6 +434,8 @@ sealed interface MineAction {
     data object DownloadUpdate : MineAction
     data object InstallUpdate : MineAction
     data object SkipUpdate : MineAction
+    data object DismissUpdateChangelog : MineAction
+    data object OpenUpdatesFromChangelog : MineAction
     data class SendChatMessage(val text: String) : MineAction
     /** Quote a message in the composer (swipe / long-press → Reply). Null clears it. */
     data class SetReplyTo(val draft: ReplyDraft?) : MineAction

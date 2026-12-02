@@ -68,8 +68,8 @@ import com.mine.companion.ui.components.CalendarColors
 import com.mine.companion.ui.components.MineCalendar
 import java.time.LocalDate
 import com.mine.companion.ui.icons.IconLocalVault
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.AnimatedColumn
 import com.mine.companion.ui.primitives.ExitMode
 import com.mine.companion.ui.primitives.Fx
@@ -128,7 +128,7 @@ fun S20AboutYouSoul() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                LIcon(Lucide.Eye, 14.dp, Hex.Sky)
+                MineIcon(Phosphor.Eye, 14.dp, Hex.Sky)
                 Txt("What Mine sees", mineText(12f), Hex.Sky)
             }
         })
@@ -254,7 +254,7 @@ fun S21Reminders() {
     LegacyScreen {
         BackHeader("Reminders", onBack = { dispatch(MineAction.GoBack) }, trailing = {
             Box(Modifier.offset(x = 8.dp).tap { dispatch(MineAction.OpenModal(ModalId.M09)) }.padding(8.dp)) {
-                LIcon(Lucide.Plus, 20.dp, Hex.Sky)
+                MineIcon(Phosphor.Plus, 20.dp, Hex.Sky)
             }
         })
         Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -325,7 +325,7 @@ fun S21Reminders() {
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                             Box(Modifier.tap { dispatch(MineAction.CancelReminder(rem.id)) }.padding(4.dp)) {
-                                LIcon(Lucide.X, 16.dp, Hex.Zinc500)
+                                MineIcon(Phosphor.Close, 16.dp, Hex.Zinc500)
                             }
                         }
                     }
@@ -596,7 +596,7 @@ fun S22MemoryHub() {
                                     Txt("BUSIEST HOUR THIS WEEK", mineText(11f, 500, tracking = 0.05f), Hex.Zinc500)
                                     Txt("%02d:00 – %02d:00".format(peakHour, (peakHour + 1) % 24), mineText(16f, 700), Hex.Jet)
                                 }
-                                LIcon(Lucide.Clock, 20.dp, Hex.Jet.copy(alpha = 0.5f))
+                                MineIcon(Phosphor.Clock, 20.dp, Hex.Jet.copy(alpha = 0.5f))
                             }
                         }
                         if (wakeups.isEmpty()) {
@@ -634,12 +634,12 @@ fun S22MemoryHub() {
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            LIcon(Lucide.MapPin, 16.dp, Hex.Jet)
+                            MineIcon(Phosphor.MapPin, 16.dp, Hex.Jet)
                             Column(Modifier.weight(1f)) {
                                 Txt(if (sensing) placeLabel ?: "Learning where home is" else "Place sensing is off", mineText(14.5f, 500), Hex.Jet)
                                 Txt(if (sensing) "Leave-home reminders are armed" else "Turn on to get reminders as you leave", mineText(12.5f), Hex.Zinc500)
                             }
-                            LIcon(Lucide.ChevronRight, 14.dp, Hex.Zinc500)
+                            MineIcon(Phosphor.CaretRight, 14.dp, Hex.Zinc500)
                         }
                         items.filter { it.triggerType == TriggerType.leave_home && it.status != ItemStatus.done }.forEach { e ->
                             Row(
@@ -823,7 +823,7 @@ fun S24InboxTriage(embedded: Boolean = false) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LIcon(Lucide.Check, 24.dp, Hex.Moss)
+                    MineIcon(Phosphor.Check, 24.dp, Hex.Moss)
                     Txt("All caught up", mineText(15f, 500), Hex.Jet)
                     Txt("Nothing waiting for a decision.", mineText(13f), Hex.Zinc500)
                 }
@@ -849,7 +849,7 @@ fun S24InboxTriage(embedded: Boolean = false) {
                                 },
                                 mineText(11f, 500, tracking = 0.05f), Hex.Zinc500,
                             )
-                            LIcon(Lucide.ArrowUpRight, 14.dp, Hex.Zinc500)
+                            MineIcon(Phosphor.ArrowUpRight, 14.dp, Hex.Zinc500)
                         }
                         Txt(inb.title, mineText(14.5f, 600, lineHeight = 1.375f), Hex.Jet)
                         Txt(inb.subtitle, mineText(13f, lineHeight = 1.625f), Hex.Zinc600)
@@ -934,7 +934,7 @@ private fun NoteCard(note: LivingNote, pinned: Boolean) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Txt(note.title, mineText(15f, 500), Hex.Mist, Modifier.weight(1f))
             Box(Modifier.tap { dispatch(MineAction.TogglePinNote(note.id)) }) {
-                LIcon(Lucide.Pin, 14.dp, if (pinned) Hex.Sky else Hex.Mute, filled = pinned)
+                MineIcon(if (pinned) Phosphor.PinFill else Phosphor.Pin, 14.dp, if (pinned) Hex.Sky else Hex.Mute)
             }
         }
         Txt(note.bullets.firstOrNull() ?: "", mineText(13.5f, lineHeight = 24f / 13.5f), Hex.Mute, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -973,7 +973,7 @@ fun S41LivingNotes() {
         BackHeader("Living Notes", onBack = { dispatch(MineAction.Navigate(ScreenId.S14)) }, titleColor = Hex.Mist, trailing = {
             val rot by animateFloatAsState(if (creating) 45f else 0f, tween(200, easing = MineMotion.TwEase), label = "plus-rot")
             Box(Modifier.offset(x = 8.dp).tap { creating = !creating }.padding(8.dp)) {
-                Box(Modifier.graphicsLayer { rotationZ = rot }) { LIcon(Lucide.Plus, 20.dp, if (creating) Hex.Cream else Hex.Mute) }
+                Box(Modifier.graphicsLayer { rotationZ = rot }) { MineIcon(Phosphor.Plus, 20.dp, if (creating) Hex.Cream else Hex.Mute) }
             }
         })
         Column(

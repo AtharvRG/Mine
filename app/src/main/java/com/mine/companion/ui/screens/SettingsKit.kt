@@ -49,12 +49,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.mine.companion.store.MineAction
 import com.mine.companion.store.mineDispatch
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
-import com.mine.companion.ui.icons.LucideGlyph
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.mine.companion.ui.primitives.GroupRow
 import com.mine.companion.ui.primitives.GroupedSurface
 import com.mine.companion.ui.primitives.MineSwitch
@@ -98,7 +99,7 @@ fun SettingsPage(
                 feel = MineMotion.Press.Icon,
                 label = "Back",
                 modifier = Modifier.size(44.dp),
-            ) { LIcon(Lucide.ChevronLeft, 22.dp, Mine.Ink2) }
+            ) { MineIcon(Phosphor.CaretLeft, 22.dp, Mine.Ink2) }
             Spacer(Modifier.weight(1f))
             if (trailing != null) Box(Modifier.padding(end = 8.dp)) { trailing() }
         }
@@ -167,7 +168,7 @@ fun NavRow(title: String, detail: String? = null, divider: Boolean = true, badge
                             Txt(badge, MineType.Caption.w(600), Mine.OnAccent)
                         }
                     }
-                    LIcon(Lucide.ChevronRight, 16.dp, Mine.Ink4)
+                    MineIcon(Phosphor.CaretRight, 16.dp, Mine.Ink4)
                 }
             },
         )
@@ -187,7 +188,7 @@ fun ValueRow(title: String, value: String, detail: String? = null, divider: Bool
 @Composable
 fun ActionRow(
     title: String,
-    glyph: LucideGlyph? = null,
+    glyph: ImageVector? = null,
     tint: Color = Mine.Accent,
     divider: Boolean = true,
     enabled: Boolean = true,
@@ -214,7 +215,7 @@ fun ActionRow(
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (glyph != null) LIcon(glyph, 18.dp, tint)
+                if (glyph != null) MineIcon(glyph, 18.dp, tint)
                 Txt(if (busy) "Working…" else title, MineType.Callout.w(500), tint)
             }
         }
@@ -255,7 +256,7 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
         val x by animateDpAsState((segW + 2.dp) * idx, MineMotion.snappy(), label = "seg")
         Box(
             Modifier
-                .offset(x = x)
+                .offset { IntOffset(x.roundToPx(), 0) }
                 .width(segW)
                 .height(34.dp)
                 .background(Mine.Surface4, Shapes.R10),
@@ -318,7 +319,7 @@ fun FieldRow(
             )
             if (secret && value.isNotEmpty()) {
                 Pressable(onClick = { reveal = !reveal }, feel = MineMotion.Press.Icon, label = if (reveal) "Hide" else "Show", modifier = Modifier.size(36.dp)) {
-                    LIcon(Lucide.Eye, 16.dp, if (reveal) Mine.Ink1 else Mine.Ink3)
+                    MineIcon(Phosphor.Eye, 16.dp, if (reveal) Mine.Ink1 else Mine.Ink3)
                 }
             }
         }
@@ -333,7 +334,7 @@ fun StatusCard(
     title: String,
     body: String? = null,
     tone: Tone = Tone.Neutral,
-    glyph: LucideGlyph = Lucide.Info,
+    glyph: ImageVector = Phosphor.Info,
     action: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
@@ -353,7 +354,7 @@ fun StatusCard(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
             Box(Modifier.size(32.dp).background(color.copy(alpha = 0.14f), Shapes.R10), contentAlignment = Alignment.Center) {
-                LIcon(glyph, 17.dp, color)
+                MineIcon(glyph, 17.dp, color)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Txt(title, MineType.Callout.w(600), Mine.Ink1)

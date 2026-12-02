@@ -64,8 +64,8 @@ import com.mine.companion.store.MineAction
 import com.mine.companion.store.ScreenId
 import com.mine.companion.store.mineDispatch
 import com.mine.companion.store.mineSelect
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.GroupRow
 import com.mine.companion.ui.primitives.GroupedSurface
 import com.mine.companion.ui.primitives.Pressable
@@ -85,7 +85,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-private val clock = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+private fun formatClock(ms: Long): String = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(ms))
 
 /* ============================ S47 Listening check ============================ */
 
@@ -117,14 +117,14 @@ fun S47ListeningCheck() {
         SectionFooter("Each row below is one stretch of talk. A box is green when that step worked, red when it failed, grey when it was skipped on purpose.")
         if (clips.isEmpty()) {
             Spacer(Modifier.height(10.dp))
-            StatusCard("Nothing yet", "Turn listening on and talk for a little: each conversation shows up here within a minute.", Tone.Neutral, Lucide.Mic)
+            StatusCard("Nothing yet", "Turn listening on and talk for a little: each conversation shows up here within a minute.", Tone.Neutral, Phosphor.Mic)
         }
         clips.forEach { c ->
             Spacer(Modifier.height(10.dp))
             GroupedSurface {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Txt(clock.format(Date(c.at)), MineType.Callout.w(600), Mine.Ink1, Modifier.weight(1f))
+                        Txt(formatClock(c.at), MineType.Callout.w(600), Mine.Ink1, Modifier.weight(1f))
                         Txt(if (c.seconds > 0) "${c.seconds}s · you ${c.userSegments} · others ${c.otherSegments}" else "skipped", MineType.Caption, Mine.Ink3)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -157,7 +157,7 @@ private fun StageBox(label: String, st: AmbientTrace.Stage) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        LIcon(when (st.mark) { AmbientTrace.Mark.OK -> Lucide.Check; AmbientTrace.Mark.FAILED -> Lucide.X; AmbientTrace.Mark.WAITING -> Lucide.Clock; else -> Lucide.ChevronRight }, 11.dp, fg)
+        MineIcon(when (st.mark) { AmbientTrace.Mark.OK -> Phosphor.Check; AmbientTrace.Mark.FAILED -> Phosphor.Close; AmbientTrace.Mark.WAITING -> Phosphor.Clock; else -> Phosphor.CaretRight }, 11.dp, fg)
         Txt(label, MineType.Caption.w(600), fg)
     }
 }
@@ -179,7 +179,7 @@ fun S48Developer() {
             NavRow("Diagnostics", "Engine state and self-tests", divider = false) { dispatch(MineAction.Navigate(ScreenId.S30)) }
         }
         Section {
-            ActionRow("Clear the logs", Lucide.Trash2, tint = Mine.Urgent, divider = false) { DevLog.clear() }
+            ActionRow("Clear the logs", Phosphor.Trash, tint = Mine.Urgent, divider = false) { DevLog.clear() }
         }
     }
 }
@@ -198,17 +198,17 @@ fun S49AiCalls() {
             jobs.forEach { j -> FilterChip(j, j == job) { job = j } }
         }
         val shown = calls.filter { job == "all" || it.job.startsWith(job) }
-        if (shown.isEmpty()) StatusCard("No requests yet", "Chat with Mine, tap ↑ on a message, or let listening run.", Tone.Neutral, Lucide.Cpu)
+        if (shown.isEmpty()) StatusCard("No requests yet", "Chat with Mine, tap ↑ on a message, or let listening run.", Tone.Neutral, Phosphor.Cpu)
         shown.forEach { c ->
             Spacer(Modifier.height(8.dp))
             GroupedSurface {
                 Column(Modifier.fillMaxWidth().animateContentSize(MineMotion.gentle())) {
                     GroupRow(
                         title = "${c.job} · ${c.model ?: "default model"}",
-                        detail = "${clock.format(Date(c.startedAt))} · ${c.ms?.let { "${it} ms" } ?: "running"} · ${c.outcome}${c.error?.let { " · $it" } ?: ""}",
+                        detail = "${formatClock(c.startedAt)} · ${c.ms?.let { "${it} ms" } ?: "running"} · ${c.outcome}${c.error?.let { " · $it" } ?: ""}",
                         divider = open == c.id,
                         onClick = { open = if (open == c.id) null else c.id },
-                        trailing = { LIcon(if (open == c.id) Lucide.ChevronUp else Lucide.ChevronDown, 14.dp, Mine.Ink4) },
+                        trailing = { MineIcon(if (open == c.id) Phosphor.CaretUp else Phosphor.CaretDown, 14.dp, Mine.Ink4) },
                     )
                     if (open == c.id) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -231,7 +231,7 @@ private fun CodeBlock(title: String, body: String, context: Context) {
             Txt(title, MineType.Caption.w(600), Mine.Ink2, Modifier.weight(1f))
             Pressable(onClick = {
                 runCatching { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(title, body)) }
-            }, feel = MineMotion.Press.Icon, label = "Copy $title", modifier = Modifier.size(32.dp)) { LIcon(Lucide.Copy, 13.dp, Mine.Ink3) }
+            }, feel = MineMotion.Press.Icon, label = "Copy $title", modifier = Modifier.size(32.dp)) { MineIcon(Phosphor.Copy, 13.dp, Mine.Ink3) }
         }
         SelectionContainer {
             Txt(
@@ -264,13 +264,13 @@ fun S50DevLogs() {
             cats.forEach { c -> FilterChip(c, c == cat) { cat = c } }
         }
         val shown = events.filter { cat == "all" || it.category == cat }
-        if (shown.isEmpty()) StatusCard("Nothing logged yet", "Logs start when developer mode is on.", Tone.Neutral, Lucide.Info)
+        if (shown.isEmpty()) StatusCard("Nothing logged yet", "Logs start when developer mode is on.", Tone.Neutral, Phosphor.Info)
         else GroupedSurface {
             shown.take(300).forEachIndexed { i, e ->
                 Column(Modifier.fillMaxWidth().animateContentSize(MineMotion.gentle())) {
                     GroupRow(
                         title = e.message,
-                        detail = "${clock.format(Date(e.at))} · ${e.category}",
+                        detail = "${formatClock(e.at)} · ${e.category}",
                         divider = i < shown.lastIndex,
                         onClick = if (e.detail != null) ({ open = if (open == e.id) null else e.id }) else null,
                     )
@@ -300,7 +300,7 @@ fun S51Database() {
             tables.forEachIndexed { i, (name, count) ->
                 GroupRow(name, detail = if (count >= 0) "$count rows" else "unreadable", divider = i < tables.lastIndex,
                     onClick = { dispatch(MineAction.LoadDbRows(name, 0)) },
-                    trailing = { if (name == table) LIcon(Lucide.Check, 14.dp, Mine.Accent) })
+                    trailing = { if (name == table) MineIcon(Phosphor.Check, 14.dp, Mine.Accent) })
             }
         }
         if (table != null) {
@@ -321,8 +321,8 @@ fun S51Database() {
                 }
             }
             Section {
-                if (offset > 0) ActionRow("Previous 50", Lucide.ChevronLeft) { dispatch(MineAction.LoadDbRows(table, max(0, offset - 50))) }
-                ActionRow("Next 50", Lucide.ChevronRight, enabled = rows.size == 50, divider = false) { dispatch(MineAction.LoadDbRows(table, offset + 50)) }
+                if (offset > 0) ActionRow("Previous 50", Phosphor.CaretLeft) { dispatch(MineAction.LoadDbRows(table, max(0, offset - 50))) }
+                ActionRow("Next 50", Phosphor.CaretRight, enabled = rows.size == 50, divider = false) { dispatch(MineAction.LoadDbRows(table, offset + 50)) }
             }
         }
     }
@@ -419,14 +419,14 @@ fun S52Graph() {
     Column(Modifier.fillMaxSize().background(Mine.Canvas).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Pressable(onClick = { dispatch(MineAction.GoBack) }, feel = MineMotion.Press.Icon, label = "Back", modifier = Modifier.size(40.dp)) {
-                LIcon(Lucide.ChevronLeft, 20.dp, Mine.Ink1)
+                MineIcon(Phosphor.CaretLeft, 20.dp, Mine.Ink1)
             }
             Column(Modifier.weight(1f)) {
                 Txt("Memory graph", MineType.Headline, Mine.Ink1)
                 Txt("${g.nodes.size} items · ${g.edges.size} links · pinch to zoom, drag to move, tap an item", MineType.Caption, Mine.Ink3)
             }
             Pressable(onClick = { dispatch(MineAction.LoadGraph) }, feel = MineMotion.Press.Icon, label = "Reload", modifier = Modifier.size(40.dp)) {
-                LIcon(Lucide.RefreshCw, 16.dp, Mine.Ink2)
+                MineIcon(Phosphor.Refresh, 16.dp, Mine.Ink2)
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -526,7 +526,7 @@ fun S52Graph() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(10.dp).background(TYPE_COLORS[sel.type] ?: Color.Gray, CircleShape))
                     Txt("  ${sel.title}", MineType.Callout.w(600), Mine.Ink1, Modifier.weight(1f))
-                    Pressable(onClick = { selected = null }, feel = MineMotion.Press.Icon, label = "Close", modifier = Modifier.size(32.dp)) { LIcon(Lucide.X, 14.dp, Mine.Ink3) }
+                    Pressable(onClick = { selected = null }, feel = MineMotion.Press.Icon, label = "Close", modifier = Modifier.size(32.dp)) { MineIcon(Phosphor.Close, 14.dp, Mine.Ink3) }
                 }
                 Txt("${sel.type} · ${sel.status.replace('_', ' ')}", MineType.Caption, Mine.Ink3)
                 sel.body?.takeIf { it.isNotBlank() }?.let { Txt(it, MineType.Footnote, Mine.Ink2) }

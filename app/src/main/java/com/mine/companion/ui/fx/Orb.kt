@@ -113,6 +113,10 @@ private class OrbState(seed: Int?) {
     var animSpeed = 0.1f
     val c1 = FloatArray(3)
     val c2 = FloatArray(3)
+    val targetC1 = FloatArray(3)
+    val targetC2 = FloatArray(3)
+    var lastColorA: Color = Color.Unspecified
+    var lastColorB: Color = Color.Unspecified
     var colorsInit = false
     val offsets: FloatArray = run {
         val r = if (seed != null) Random(seed) else Random.Default
@@ -184,32 +188,61 @@ private fun Orb33(colors: Pair<Color, Color>, agentState: AgentState?, modifier:
 
                 val t = s.time * 2f
                 val manual = latestVolumes?.invoke()
-                val (targetIn, targetOut) = if (manual != null) manual.first.coerceIn(0f, 1f) to manual.second.coerceIn(0f, 1f) else when (latestAgent) {
-                    null -> 0f to 0.3f
-                    AgentState.Listening -> (0.55f + sin(t * 3.2f) * 0.35f).coerceIn(0f, 1f) to 0.45f
-                    AgentState.Talking -> (0.65f + sin(t * 4.8f) * 0.22f).coerceIn(0f, 1f) to
-                        (0.75f + sin(t * 3.6f) * 0.22f).coerceIn(0f, 1f)
-                    AgentState.Thinking -> {
-                        val baseV = 0.38f + 0.07f * sin(t * 0.7f)
-                        val wander = 0.05f * sin(t * 2.1f) * sin(t * 0.37f + 1.2f)
-                        (baseV + wander).coerceIn(0f, 1f) to (0.48f + 0.12f * sin(t * 1.05f + 0.6f)).coerceIn(0f, 1f)
+                val targetIn: Float
+                val targetOut: Float
+                if (manual != null) {
+                    targetIn = manual.first.coerceIn(0f, 1f)
+                    targetOut = manual.second.coerceIn(0f, 1f)
+                } else {
+                    when (latestAgent) {
+                        null -> {
+                            targetIn = 0f
+                            targetOut = 0.3f
+                        }
+                        AgentState.Listening -> {
+                            targetIn = (0.55f + sin(t * 3.2f) * 0.35f).coerceIn(0f, 1f)
+                            targetOut = 0.45f
+                        }
+                        AgentState.Talking -> {
+                            targetIn = (0.65f + sin(t * 4.8f) * 0.22f).coerceIn(0f, 1f)
+                            targetOut = (0.75f + sin(t * 3.6f) * 0.22f).coerceIn(0f, 1f)
+                        }
+                        AgentState.Thinking -> {
+                            val baseV = 0.38f + 0.07f * sin(t * 0.7f)
+                            val wander = 0.05f * sin(t * 2.1f) * sin(t * 0.37f + 1.2f)
+                            targetIn = (baseV + wander).coerceIn(0f, 1f)
+                            targetOut = (0.48f + 0.12f * sin(t * 1.05f + 0.6f)).coerceIn(0f, 1f)
+                        }
                     }
                 }
                 s.curIn += (targetIn - s.curIn) * 0.2f
                 s.curOut += (targetOut - s.curOut) * 0.2f
-                val targetSpeed = 0.1f + (1f - (s.curOut - 1f).pow(2)) * 0.9f
+                val dOut = s.curOut - 1f
+                val targetSpeed = 0.1f + (1f - dOut * dOut) * 0.9f
                 s.animSpeed += (targetSpeed - s.animSpeed) * 0.12f
                 s.animation += delta * s.animSpeed
 
                 val (a, b) = latestColors
-                val t1 = floatArrayOf(srgbToLinear(a.red), srgbToLinear(a.green), srgbToLinear(a.blue))
-                val t2 = floatArrayOf(srgbToLinear(b.red), srgbToLinear(b.green), srgbToLinear(b.blue))
+                if (a != s.lastColorA) {
+                    s.lastColorA = a
+                    s.targetC1[0] = srgbToLinear(a.red)
+                    s.targetC1[1] = srgbToLinear(a.green)
+                    s.targetC1[2] = srgbToLinear(a.blue)
+                }
+                if (b != s.lastColorB) {
+                    s.lastColorB = b
+                    s.targetC2[0] = srgbToLinear(b.red)
+                    s.targetC2[1] = srgbToLinear(b.green)
+                    s.targetC2[2] = srgbToLinear(b.blue)
+                }
                 if (!s.colorsInit) {
-                    t1.copyInto(s.c1); t2.copyInto(s.c2); s.colorsInit = true
+                    s.targetC1.copyInto(s.c1)
+                    s.targetC2.copyInto(s.c2)
+                    s.colorsInit = true
                 } else {
                     for (i in 0..2) {
-                        s.c1[i] += (t1[i] - s.c1[i]) * 0.08f
-                        s.c2[i] += (t2[i] - s.c2[i]) * 0.08f
+                        s.c1[i] += (s.targetC1[i] - s.c1[i]) * 0.08f
+                        s.c2[i] += (s.targetC2[i] - s.c2[i]) * 0.08f
                     }
                 }
                 frame.longValue = now
@@ -223,30 +256,23 @@ private fun Orb33(colors: Pair<Color, Color>, agentState: AgentState?, modifier:
             val half = min(size.width, size.height) / 2f
             val radiusPx = half * (3.5f / (5f * tan(37.5f * PI.toFloat() / 180f)))
             if (brush != null) {
-                runCatching {
-                    shader.setFloatUniform("uCenter", size.width / 2f, size.height / 2f)
-                    shader.setFloatUniform("uRadiusPx", radiusPx)
-                    shader.setFloatUniform("uOffA", s.offsets[0], s.offsets[1], s.offsets[2], s.offsets[3])
-                    shader.setFloatUniform("uOffB", s.offsets[4], s.offsets[5], s.offsets[6], 0f)
-                }
+                shader.setFloatUniform("uCenter", size.width / 2f, size.height / 2f)
+                shader.setFloatUniform("uRadiusPx", radiusPx)
+                shader.setFloatUniform("uOffA", s.offsets[0], s.offsets[1], s.offsets[2], s.offsets[3])
+                shader.setFloatUniform("uOffB", s.offsets[4], s.offsets[5], s.offsets[6], 0f)
             }
             onDrawBehind {
                 frame.longValue
-                var drawn = false
                 if (brush != null) {
-                    drawn = runCatching {
-                        shader.setFloatUniform("uTime", s.time)
-                        shader.setFloatUniform("uAnimation", s.animation)
-                        shader.setFloatUniform("uColor1", s.c1[0], s.c1[1], s.c1[2])
-                        shader.setFloatUniform("uColor2", s.c2[0], s.c2[1], s.c2[2])
-                        shader.setFloatUniform("uInputVolume", s.curIn)
-                        shader.setFloatUniform("uOutputVolume", s.curOut)
-                        shader.setFloatUniform("uOpacity", s.opacity)
-                        drawRect(brush)
-                        true
-                    }.getOrDefault(false)
-                }
-                if (!drawn) {
+                    shader.setFloatUniform("uTime", s.time)
+                    shader.setFloatUniform("uAnimation", s.animation)
+                    shader.setFloatUniform("uColor1", s.c1[0], s.c1[1], s.c1[2])
+                    shader.setFloatUniform("uColor2", s.c2[0], s.c2[1], s.c2[2])
+                    shader.setFloatUniform("uInputVolume", s.curIn)
+                    shader.setFloatUniform("uOutputVolume", s.curOut)
+                    shader.setFloatUniform("uOpacity", s.opacity)
+                    drawRect(brush)
+                } else {
                     val r = half * 0.912f
                     drawCircle(colors.first, radius = r)
                 }

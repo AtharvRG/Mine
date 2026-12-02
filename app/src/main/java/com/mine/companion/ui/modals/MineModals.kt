@@ -65,9 +65,9 @@ import com.mine.companion.store.TriggerType
 import com.mine.companion.store.mineDispatch
 import com.mine.companion.store.mineSelect
 import com.mine.companion.ui.components.CalendarCard
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
-import com.mine.companion.ui.icons.LucideGlyph
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.mine.companion.ui.primitives.AnimatedColumn
 import com.mine.companion.ui.primitives.Detent
 import com.mine.companion.ui.primitives.Fx
@@ -107,7 +107,7 @@ private fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
 @Composable
 private fun CloseX(onClick: () -> Unit) {
-    Box(Modifier.tap(onClick = onClick)) { LIcon(Lucide.X, 16.dp, Hex.Mute) }
+    Box(Modifier.tap(onClick = onClick)) { MineIcon(Phosphor.Close, 16.dp, Hex.Mute) }
 }
 
 /* ================================ M01 / S17 ================================ */
@@ -214,7 +214,7 @@ fun TogglePanelContent(isStandaloneScreen: Boolean = false) {
                 Box(Modifier.size(8.dp).background(dot, CircleShape))
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LIcon(Lucide.Radio, 14.dp, Hex.Sky)
+                        MineIcon(Phosphor.Broadcast, 14.dp, Hex.Sky)
                         Txt("Ambient Mode", mineText(14f, 500), Hex.Bone)
                     }
                     FxSwap(
@@ -250,7 +250,7 @@ fun TogglePanelContent(isStandaloneScreen: Boolean = false) {
         Column(card, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LIcon(Lucide.Bell, 14.dp, Hex.Sky)
+                    MineIcon(Phosphor.Bell, 14.dp, Hex.Sky)
                     Txt("Proactive Nudges", mineText(14f, 500), Hex.Bone)
                 }
                 FxSwap(
@@ -355,7 +355,7 @@ fun TogglePanelContent(isStandaloneScreen: Boolean = false) {
                             enter = tween(150, easing = MineMotion.FmEaseInOut),
                         ) { p -> Txt(cap(p.name), mineText(12.5f, 500), Hex.Bone) }
                         Box(Modifier.graphicsLayer { rotationZ = rot }) {
-                            LIcon(Lucide.ChevronDown, 14.dp, if (personaOpen) Hex.Bone else Hex.Mute)
+                            MineIcon(Phosphor.CaretDown, 14.dp, if (personaOpen) Hex.Bone else Hex.Mute)
                         }
                     }
                 }
@@ -398,7 +398,7 @@ fun TogglePanelContent(isStandaloneScreen: Boolean = false) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Txt(cap(p.name), mineText(12.5f, if (selected) 600 else 400), if (selected) Hex.Jet else Hex.Mute)
-                                if (selected) LIcon(Lucide.Check, 14.dp, Hex.Jet)
+                                if (selected) MineIcon(Phosphor.Check, 14.dp, Hex.Jet)
                             }
                         }
                     }
@@ -422,7 +422,7 @@ private fun CheckRow(label: String, checked: Boolean, onToggle: () -> Unit) {
 
 /* ================================ M03 / S19 ================================ */
 
-private data class PlaceLink(val id: ScreenId, val label: String, val icon: LucideGlyph, val count: Int? = null, val attention: Boolean = false)
+private data class PlaceLink(val id: ScreenId, val label: String, val icon: ImageVector, val count: Int? = null, val attention: Boolean = false)
 
 /** Places: a thumb-reachable grid instead of a full-height side list. */
 @Composable
@@ -434,14 +434,14 @@ fun SideNavDrawerContent(isStandaloneScreen: Boolean = false) {
     val notes = mineSelect { it.livingNotes.size }
     val upcoming = mineSelect { s -> s.reminders.count { it.status == com.mine.companion.store.ReminderStatus.upcoming } }
     val links = listOf(
-        PlaceLink(ScreenId.S24, "Inbox", Lucide.Inbox, inbox, attention = true),
-        PlaceLink(ScreenId.S22, "Memory", Lucide.Brain, openTasks),
-        PlaceLink(ScreenId.S41, "Living Notes", Lucide.NotebookText, notes),
-        PlaceLink(ScreenId.S21, "Reminders", Lucide.AlarmClock, upcoming),
-        PlaceLink(ScreenId.S20, "About You", Lucide.User),
-        PlaceLink(ScreenId.S36, "Listening", Lucide.Radio),
-        PlaceLink(ScreenId.S25, "Search", Lucide.Search),
-        PlaceLink(ScreenId.S26, "Settings", Lucide.Settings2),
+        PlaceLink(ScreenId.S24, "Inbox", Phosphor.Inbox, inbox, attention = true),
+        PlaceLink(ScreenId.S22, "Memory", Phosphor.Brain, openTasks),
+        PlaceLink(ScreenId.S41, "Living Notes", Phosphor.Notebook, notes),
+        PlaceLink(ScreenId.S21, "Reminders", Phosphor.Alarm, upcoming),
+        PlaceLink(ScreenId.S20, "About You", Phosphor.User),
+        PlaceLink(ScreenId.S36, "Listening", Phosphor.Broadcast),
+        PlaceLink(ScreenId.S25, "Search", Phosphor.Search),
+        PlaceLink(ScreenId.S26, "Settings", Phosphor.Faders),
     )
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
         SheetHeader(title = userName, meta = "Everything Mine keeps for you")
@@ -464,7 +464,7 @@ fun SideNavDrawerContent(isStandaloneScreen: Boolean = false) {
                     ) {
                         Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                                LIcon(item.icon, 18.dp, Mine.Ink2, strokeWidth = 1.75f)
+                                MineIcon(item.icon, 18.dp, Mine.Ink2)
                                 if (item.count != null && item.count > 0) {
                                     Txt("${item.count}", MineType.Caption.w(600).num(), if (item.attention) Mine.Attention else Mine.Ink3)
                                 }
@@ -659,7 +659,7 @@ private fun TierSwitch(tier: AlarmTierUi, onPick: (AlarmTierUi) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val c = if (on) Mine.Ink1 else Mine.Ink3
-                    LIcon(if (t == AlarmTierUi.ALARM) Lucide.BellRing else Lucide.Feather, 14.dp, c)
+                    MineIcon(if (t == AlarmTierUi.ALARM) Phosphor.BellRinging else Phosphor.Feather, 14.dp, c)
                     Txt(if (t == AlarmTierUi.ALARM) "Exact alarm" else "Gentle", MineType.Footnote.w(500), c)
                 }
             }
@@ -885,7 +885,7 @@ private fun LivingNoteSheet() {
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .semantics { contentDescription = "Add point" },
                 contentAlignment = Alignment.Center,
-            ) { LIcon(Lucide.Plus, 16.dp, Hex.Jet) }
+            ) { MineIcon(Phosphor.Plus, 16.dp, Hex.Jet) }
         }
     }
 }
@@ -898,9 +898,11 @@ private fun InspectorSheet() {
     val items = mineSelect { it.items }
     val compact = mineSelect { it.engine.compactMode }
     val provider = mineSelect { it.engine.providerEndpoint }
+    val sttMode = mineSelect { it.engine.profile.prefs[com.anchor.core.ambient.AmbientSttMode.SETTING] }
     val sharedFacts = facts.count { !it.localOnly }
     val localFacts = facts.size - sharedFacts
     val localItems = items.count { it.localOnly == true }
+    val cloudAmbient = com.anchor.core.ambient.AmbientSttMode.fromWire(sttMode) != com.anchor.core.ambient.AmbientSttMode.DEVICE
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Txt("What your AI sees", mineText(16f, 500), Mine.Ink1, Modifier.weight(1f))
@@ -913,9 +915,15 @@ private fun InspectorSheet() {
         InspectorLine("Your living notes, shortened")
         InspectorLine(if (compact) "The last few messages (compact mode)" else "Recent conversation, about the last 1,500 words")
         InspectorLine("The current time, and your place if place sensing is on")
+        if (cloudAmbient) {
+            InspectorLine("When Listening uses NVIDIA Whisper, gated conversation audio goes to NVIDIA NIM for transcription")
+        }
         Txt("Never sent", mineText(12f, 600), Hex.Gold, Modifier.padding(top = 6.dp))
         InspectorLine("$localFacts fact${if (localFacts == 1) "" else "s"} and $localItems item${if (localItems == 1) "" else "s"} marked “on this phone only”")
-        InspectorLine("Audio, voiceprints and notifications Mine reads aloud")
+        InspectorLine(
+            if (cloudAmbient) "Voiceprints, unread notifications Mine reads aloud, and un-gated room noise"
+            else "Voiceprints, audio recordings, and notifications Mine reads aloud"
+        )
         InspectorLine("Your backups and their passphrase")
     }
 }

@@ -120,11 +120,59 @@ class MineStore(application: Application) : AndroidViewModel(application) {
         chat.onAction(UiAction.DrainQueuedTurns)
 
         viewModelScope.launch(Dispatchers.IO) { recoverMissedAndCaptures(g) }
-        // First start of a new version: one-time steps, then (at most daily) an update check.
+        // First start of a new version: one-time migrations, post-update changelog modal, and daily update check.
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { com.anchor.mine.update.AppMigrations.run(g.storage) }
+            val migrated = runCatching { com.anchor.mine.update.AppMigrations.run(g.storage) }.getOrDefault(false)
+            val currentCode = com.anchor.mine.update.UpdateManager.currentCode
+            val currentName = com.anchor.mine.update.UpdateManager.currentName
+            val cachedInstalled = runCatching {
+                g.storage.getSetting(com.anchor.mine.update.UpdateManager.changelogKey(currentCode))
+            }.getOrNull()
+            if (!cachedInstalled.isNullOrBlank()) {
+                platform.update { it.copy(installedChangelog = cachedInstalled) }
+            }
+            val popupPending = migrated ||
+                g.storage.getSetting(com.anchor.mine.update.UpdateManager.KEY_POST_UPDATE_CODE) == currentCode.toString()
+            val onboardingDone = g.storage.getSetting("onboarding.done") in setOf("1", "true")
+            if (popupPending && onboardingDone) {
+                platform.update {
+                    it.copy(
+                        updateChangelogPopup = UpdateChangelogUi(
+                            versionName = currentName,
+                            versionCode = currentCode,
+                            notes = cachedInstalled.orEmpty(),
+                            loading = cachedInstalled.isNullOrBlank(),
+                        )
+                    )
+                }
+                if (cachedInstalled.isNullOrBlank()) {
+                    val resolved = runCatching {
+                        com.anchor.mine.update.UpdateManager.resolveChangelogForVersion(g.storage, currentCode, currentName)
+                    }.getOrNull()
+                    platform.update { st ->
+                        val cur = st.updateChangelogPopup
+                        if (cur != null && cur.versionCode == currentCode) {
+                            st.copy(
+                                installedChangelog = resolved ?: st.installedChangelog,
+                                updateChangelogPopup = cur.copy(
+                                    notes = resolved.orEmpty().ifBlank { "Updated to Mine $currentName." },
+                                    loading = false,
+                                ),
+                            )
+                        } else st
+                    }
+                }
+            }
             delay(4_000) // after the first frames, never competing with startup
             val st = com.anchor.mine.update.UpdateManager.check(g.storage)
+            if (cachedInstalled.isNullOrBlank()) {
+                val refreshed = runCatching {
+                    g.storage.getSetting(com.anchor.mine.update.UpdateManager.changelogKey(currentCode))
+                }.getOrNull()
+                if (!refreshed.isNullOrBlank()) {
+                    platform.update { it.copy(installedChangelog = refreshed) }
+                }
+            }
             st.available?.let { showToast("Mine ${it.versionName} is available — Settings → Updates") }
         }
         viewModelScope.launch { collect(g) }
@@ -527,11 +575,15 @@ class MineStore(application: Application) : AndroidViewModel(application) {
             MineAction.CheckUpdates -> viewModelScope.launch {
                 val st = graph?.storage ?: return@launch showToast("Mine is still starting up")
                 val r = com.anchor.mine.update.UpdateManager.check(st, force = true)
+                val cached = runCatching {
+                    st.getSetting(com.anchor.mine.update.UpdateManager.changelogKey(com.anchor.mine.update.UpdateManager.currentCode))
+                }.getOrNull()
+                if (!cached.isNullOrBlank()) platform.update { it.copy(installedChangelog = cached) }
                 if (r.error == null && r.available == null) showToast("You're on the newest version")
             }
             MineAction.DownloadUpdate -> viewModelScope.launch {
                 val rel = com.anchor.mine.update.UpdateManager.state.value.available ?: return@launch
-                com.anchor.mine.update.UpdateManager.download(app, rel)?.let { showToast(it) }
+                com.anchor.mine.update.UpdateManager.download(app, rel, graph?.storage)?.let { showToast(it) }
             }
             MineAction.InstallUpdate -> com.anchor.mine.update.UpdateManager.install(app)?.let { showToast(it) }
             MineAction.SkipUpdate -> viewModelScope.launch {
@@ -540,6 +592,8 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                 com.anchor.mine.update.UpdateManager.skip(st, rel)
                 showToast("Skipped ${rel.versionName}. You'll hear about the next one.")
             }
+            MineAction.DismissUpdateChangelog -> dismissUpdateChangelog(openUpdates = false)
+            MineAction.OpenUpdatesFromChangelog -> dismissUpdateChangelog(openUpdates = true)
             is MineAction.SendChatMessage -> if (action.text.isNotBlank()) {
                 Speaker.stopNotifications()
                 val reply = before.platform.replyTo?.messageId
@@ -639,9 +693,12 @@ class MineStore(application: Application) : AndroidViewModel(application) {
             MineAction.EnrollReset -> com.anchor.mine.voice.VoiceEnrollmentSession.reset()
             MineAction.EnrollSave -> viewModelScope.launch(Dispatchers.IO) {
                 val g = graph ?: return@launch showToast("Mine is still starting up")
-                val ok = runCatching { com.anchor.mine.voice.VoiceEnrollmentSession.save(g.storage) }.getOrDefault(false)
-                showToast(if (ok) "Voice saved. Try \u201CCheck it's you\u201D below." else "Record the clips again first")
-                if (ok) {
+                val outcome = com.anchor.mine.voice.VoiceEnrollmentSession.saveWithError(g.storage)
+                showToast(
+                    if (outcome.ok) "Voice saved. Try \u201CCheck it's you\u201D below."
+                    else (outcome.error ?: "Record the clips again first")
+                )
+                if (outcome.ok) {
                     com.anchor.mine.voice.VoiceCheckSession.reset()
                     engine(UiAction.LoadMemory)
                     AmbientForegroundService.refresh(app)
@@ -898,6 +955,29 @@ class MineStore(application: Application) : AndroidViewModel(application) {
 
     fun consumePrefill() = platform.update { it.copy(composerPrefill = null) }
 
+    private fun dismissUpdateChangelog(openUpdates: Boolean) {
+        platform.update { it.copy(updateChangelogPopup = null) }
+        val st = graph?.storage
+        if (st != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    st.saveSetting(com.anchor.mine.update.UpdateManager.KEY_POST_UPDATE_CODE, "")
+                    st.saveSetting(com.anchor.mine.update.UpdateManager.KEY_CHANGELOG_UNSEEN, "0")
+                }
+            }
+        }
+        if (openUpdates) {
+            _state.update {
+                it.copy(
+                    currentScreen = ScreenId.S46,
+                    screenHistory = (it.screenHistory + ScreenId.S46).takeLast(12),
+                    activeModal = null,
+                    navDirection = 1,
+                )
+            }
+        }
+    }
+
     private suspend fun platformTicker() {
         while (true) {
             delay(30_000)
@@ -1042,7 +1122,7 @@ class MineStore(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             val csm = (app as? MineApp)?.contextSensingManager
-            val problem = csm?.addCurrentWifi(kind, label) ?: "Place sensing isn't ready yet. Try again in a moment."
+            val problem = if (csm == null) "Place sensing isn't ready yet. Try again in a moment." else csm.addCurrentWifi(kind, label)
             refreshPlaces()
             showToast(problem ?: "Saved ${platform.value.wifiNow ?: "this Wi-Fi"} to ${label.ifBlank { com.anchor.core.sensing.WifiNetworks.tagLabel(kind) }}")
         }

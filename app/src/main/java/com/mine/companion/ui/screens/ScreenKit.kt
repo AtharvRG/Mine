@@ -24,8 +24,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.tap
 import com.mine.companion.ui.theme.Hex
 import com.mine.companion.ui.theme.Txt
@@ -137,7 +137,7 @@ fun BackHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Box(Modifier.offset(x = (-8).dp).tap(onClick = onBack).padding(8.dp)) { // p-2 -ml-2
-            LIcon(Lucide.ChevronLeft, chevron, Hex.Mute)
+            MineIcon(Phosphor.CaretLeft, chevron, Hex.Mute)
         }
         if (title != null) Txt(title, titleStyle, titleColor)
         if (trailing != null) trailing() else Spacer(Modifier.width(24.dp))

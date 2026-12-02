@@ -77,6 +77,7 @@ import com.mine.companion.ui.theme.LocalReducedMotion
 import com.mine.companion.ui.screens.BootRecoveryScreen
 import com.mine.companion.ui.screens.LockScreen
 import com.mine.companion.ui.screens.ProviderImportPrompt
+import com.mine.companion.ui.screens.UpdateChangelogPrompt
 import kotlin.math.roundToInt
 
 @Composable
@@ -123,6 +124,7 @@ private fun AppSurface(store: MineStore) {
         }
         WalkBanner(Modifier.align(Alignment.TopCenter))
         ProviderImportPrompt()
+        UpdateChangelogPrompt()
         Toast(Modifier.align(Alignment.BottomCenter))
     }
 }

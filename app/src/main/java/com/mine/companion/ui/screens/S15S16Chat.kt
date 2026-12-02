@@ -103,6 +103,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -130,9 +131,9 @@ import com.mine.companion.ui.fx.LiveWaveform
 import com.mine.companion.ui.fx.Orb
 import com.mine.companion.ui.fx.PulsingBorder
 import com.mine.companion.ui.fx.PulsingBorderParams
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
-import com.mine.companion.ui.icons.LucideGlyph
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.mine.companion.ui.primitives.Fx
 import com.mine.companion.ui.primitives.FxSwap
 import com.mine.companion.ui.primitives.MarkdownText
@@ -431,7 +432,7 @@ private fun VoiceDock(paused: Boolean, listening: Boolean, thinking: Boolean, on
                     .then(if (paused) Modifier.tap { onPause(false) }.semantics { contentDescription = "Resume" } else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
-                LIcon(Lucide.Play, 18.dp, Hex.Cream, Modifier.offset(x = 2.dp), filled = true)
+                MineIcon(Phosphor.PlayFill, 18.dp, Hex.Cream, Modifier.offset(x = 2.dp))
             }
 
             Row(
@@ -450,7 +451,7 @@ private fun VoiceDock(paused: Boolean, listening: Boolean, thinking: Boolean, on
                     }
                     .background(Color.White.copy(alpha = 0.08f), CircleShape)
                 Box(btn.then(if (!paused) Modifier.tap(onClick = onExit).semantics { contentDescription = "End voice" } else Modifier), contentAlignment = Alignment.Center) {
-                    LIcon(Lucide.X, 16.dp, Hex.Cream.copy(alpha = 0.85f))
+                    MineIcon(Phosphor.Close, 16.dp, Hex.Cream.copy(alpha = 0.85f))
                 }
                 Box(
                     Modifier
@@ -477,7 +478,7 @@ private fun VoiceDock(paused: Boolean, listening: Boolean, thinking: Boolean, on
                     )
                 }
                 Box(btn.then(if (!paused) Modifier.tap { onPause(true) }.semantics { contentDescription = "Pause" } else Modifier), contentAlignment = Alignment.Center) {
-                    LIcon(Lucide.Pause, 15.dp, Hex.Cream.copy(alpha = 0.85f))
+                    MineIcon(Phosphor.Pause, 15.dp, Hex.Cream.copy(alpha = 0.85f))
                 }
             }
         }
@@ -627,7 +628,7 @@ private fun ExpandingPromptInput(
         ) {
             PromptTool(
                 expanded = active,
-                glyph = Lucide.AudioLines,
+                glyph = Phosphor.Waveform,
                 label = "Voice",
                 tint = Hex.Sky,
                 background = Color.White.copy(alpha = 0.06f),
@@ -640,7 +641,7 @@ private fun ExpandingPromptInput(
             )
             PromptTool(
                 expanded = active,
-                glyph = Lucide.Globe,
+                glyph = Phosphor.Globe,
                 label = if (webOn) "Web on" else "Web",
                 tint = if (webOn) Hex.Cream else Hex.Mute,
                 background = webBg,
@@ -671,11 +672,11 @@ private fun ExpandingPromptInput(
                         InfiniteRepeatableSpec(tween(1100, easing = MineMotion.Linear), RepeatMode.Restart),
                         label = "deg",
                     )
-                    Box(Modifier.graphicsLayer { rotationZ = deg }) { LIcon(Lucide.Loader2, 20.dp, Hex.Jet.copy(alpha = 0.35f)) }
-                    LIcon(Lucide.Square, 10.dp, Hex.Jet, filled = true)
+                    Box(Modifier.graphicsLayer { rotationZ = deg }) { MineIcon(Phosphor.Spinner, 20.dp, Hex.Jet.copy(alpha = 0.35f)) }
+                    MineIcon(Phosphor.StopFill, 10.dp, Hex.Jet)
                 } else {
                     // The paper plane's mass sits up-right; this small offset centres it optically.
-                    LIcon(Lucide.Send, 14.dp, Hex.Jet, Modifier.offset(x = (-0.75).dp, y = 0.75.dp))
+                    MineIcon(Phosphor.Send, 14.dp, Hex.Jet, Modifier.offset(x = (-0.75).dp, y = 0.75.dp))
                 }
             }
         }
@@ -686,7 +687,7 @@ private fun ExpandingPromptInput(
 @Composable
 private fun PromptTool(
     expanded: Boolean,
-    glyph: LucideGlyph,
+    glyph: ImageVector,
     label: String,
     tint: Color,
     background: Color,
@@ -707,7 +708,7 @@ private fun PromptTool(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LIcon(glyph, 14.dp, tint)
+        MineIcon(glyph, 14.dp, tint)
         AnimatedVisibility(
             expanded,
             enter = fadeIn(tween(200)) + expandHorizontally(tween(200)),
@@ -859,8 +860,9 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
     }
 
     val now = rememberNow()
+    val locale = LocalLocale.current.platformLocale
     val title = if (isPastDayPage) selectedPastDate.ifBlank { "Earlier" }
-    else "Today · ${now.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))}"
+    else "Today · ${now.format(DateTimeFormatter.ofPattern("d MMM", locale))}"
 
     Box(Modifier.fillMaxSize().background(Hex.ChatBg)) {
         FxSwap(
@@ -896,7 +898,7 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Txt(title, mineText(14f, 600), Hex.Bone)
-                            LIcon(Lucide.ChevronDown, 14.dp, Hex.Mute)
+                            MineIcon(Phosphor.CaretDown, 14.dp, Hex.Mute)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (isPastDayPage) {
@@ -912,7 +914,7 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
                                     .tap { onClosePeephole?.invoke() ?: dispatch(MineAction.Navigate(ScreenId.S14)) }
                                     .semantics { contentDescription = "Close" },
                                 contentAlignment = Alignment.Center,
-                            ) { LIcon(Lucide.X, 16.dp, Hex.Bone.copy(alpha = 0.75f)) }
+                            ) { MineIcon(Phosphor.Close, 16.dp, Hex.Bone.copy(alpha = 0.75f)) }
                         }
                     }
 
@@ -1168,7 +1170,7 @@ private fun MessageList(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                LIcon(if (m.originIcon == com.anchor.core.ui.MessageOrigin.Icon.BELL_OFF) Lucide.BellOff else Lucide.Bell, 12.dp, Hex.Mute)
+                                MineIcon(if (m.originIcon == com.anchor.core.ui.MessageOrigin.Icon.BELL_OFF) Phosphor.BellOff else Phosphor.Bell, 12.dp, Hex.Mute)
                                 Txt(
                                     if (m.originIcon == com.anchor.core.ui.MessageOrigin.Icon.BELL_OFF) " Missed: ${m.text}" else " ${m.text}",
                                     MineType.Footnote, Mine.Ink3,
@@ -1205,7 +1207,7 @@ private fun MessageList(
                                     if (!m.queued && m.text.isNotBlank()) Box(Modifier.padding(end = 6.dp)) { RememberButton(m.id) }
                                     if (m.queued) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            LIcon(Lucide.Clock, 11.dp, Hex.Mute)
+                                            MineIcon(Phosphor.Clock, 11.dp, Hex.Mute)
                                             Txt("Will send when you're back online", MineType.Caption, Hex.Mute)
                                         }
                                     }
@@ -1270,7 +1272,7 @@ private fun WorkingDots(webQuery: String?) {
         }
         if (webQuery != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                LIcon(Lucide.Globe, 12.dp, Hex.Sky)
+                MineIcon(Phosphor.Globe, 12.dp, Hex.Sky)
                 Txt("Searching “${webQuery.take(40)}”", mineText(12f), Hex.Sky, maxLines = 1)
             }
         }
@@ -1289,7 +1291,7 @@ private fun ChatErrorRow(e: ChatErrorUi) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-            LIcon(Lucide.TriangleAlert, 16.dp, Mine.Urgent, Modifier.padding(top = 1.dp))
+            MineIcon(Phosphor.Warning, 16.dp, Mine.Urgent, Modifier.padding(top = 1.dp))
             Txt(e.message, MineType.Footnote, Mine.Ink1, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 26.dp)) {
@@ -1323,7 +1325,14 @@ private fun AssistantTurn(
 ) {
     val dispatch = mineDispatch()
     val body = mineText(15f, lineHeight = 28f / 15f)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Mine.Surface1.copy(alpha = 0.52f), RoundedCornerShape(16.dp))
+            .border(0.75.dp, Mine.Hairline, RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         val origin = m.originTitle
         if (origin != null) OriginHeader(origin, m.originIcon)
         else if (m.proactive) OriginHeader("Mine reached out", com.anchor.core.ui.MessageOrigin.Icon.SPARKLES)
@@ -1337,7 +1346,7 @@ private fun AssistantTurn(
             WorkingDots(webQuery)
         } else if (streaming && webQuery != null && !hasTrace) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                LIcon(Lucide.Globe, 12.dp, Hex.Sky)
+                MineIcon(Phosphor.Globe, 12.dp, Hex.Sky)
                 Txt("Searched \u201C${webQuery.take(40)}\u201D", mineText(12f), Hex.Sky, maxLines = 1)
             }
         }
@@ -1370,11 +1379,11 @@ private fun AssistantTurn(
                     ) { copied ->
                         if (copied) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                LIcon(Lucide.Check, 13.dp, Hex.Moss)
+                                MineIcon(Phosphor.Check, 13.dp, Hex.Moss)
                                 Txt("Copied", mineText(12f), Hex.Bone)
                             }
                         } else {
-                            LIcon(Lucide.Copy, 13.dp, Hex.Mute)
+                            MineIcon(Phosphor.Copy, 13.dp, Hex.Mute)
                         }
                     }
                 }
@@ -1384,7 +1393,7 @@ private fun AssistantTurn(
                         .semantics { contentDescription = if (isSpeaking) "Stop reading" else "Read aloud" }
                         .padding(2.dp),
                 ) {
-                    LIcon(if (isSpeaking) Lucide.Square else Lucide.Volume2, 13.dp, if (isSpeaking) Hex.Sky else Hex.Mute, filled = isSpeaking)
+                    MineIcon(if (isSpeaking) Phosphor.StopFill else Phosphor.Speaker, 13.dp, if (isSpeaking) Hex.Sky else Hex.Mute)
                 }
                 RememberButton(m.id)
                 if (m.timestamp.isNotBlank()) Txt(m.timestamp, mineText(11.5f).num(), Hex.Mute.copy(alpha = 0.7f))
@@ -1462,7 +1471,7 @@ private fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, content: @Compos
                     scaleX = sc; scaleY = sc
                 }.padding(start = 4.dp),
             ) {
-                LIcon(Lucide.Reply, 16.dp, if (progress.value >= 1f) Hex.Sky else Hex.Mute)
+                MineIcon(Phosphor.Reply, 16.dp, if (progress.value >= 1f) Hex.Sky else Hex.Mute)
             }
             Box(Modifier.offset { IntOffset(offset.value.toInt(), 0) }) { content() }
         }
@@ -1509,7 +1518,7 @@ private fun ReplyBar(r: ReplyDraft, onClose: () -> Unit) {
                 Txt(r.preview, mineText(12.5f), Hex.Bone.copy(alpha = 0.75f), maxLines = 1)
             }
             Box(Modifier.size(36.dp).tap(onClick = onClose).semantics { contentDescription = "Cancel reply" }, contentAlignment = Alignment.Center) {
-                LIcon(Lucide.X, 14.dp, Hex.Mute)
+                MineIcon(Phosphor.Close, 14.dp, Hex.Mute)
             }
         }
     }
@@ -1522,21 +1531,21 @@ private fun MessageMenu(isPastDay: Boolean, onReply: () -> Unit, onTalkAbout: ()
         if (onEdit != null) {
             val editPill = Modifier.height(32.dp).background(Color.White.copy(alpha = 0.08f), CircleShape).padding(horizontal = 12.dp)
             Row(editPill.tap(onClick = onEdit), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LIcon(Lucide.Pencil, 13.dp, Hex.Gold); Txt("Edit", mineText(12.5f, 500), Hex.Bone)
+                MineIcon(Phosphor.Pencil, 13.dp, Hex.Gold); Txt("Edit", mineText(12.5f, 500), Hex.Bone)
             }
         }
         val pill = Modifier.height(32.dp).background(Color.White.copy(alpha = 0.08f), CircleShape).padding(horizontal = 12.dp)
         if (isPastDay) {
             Row(pill.tap(onClick = onTalkAbout), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LIcon(Lucide.Reply, 13.dp, Hex.Sky); Txt("Talk about this", mineText(12.5f, 500), Hex.Bone)
+                MineIcon(Phosphor.Reply, 13.dp, Hex.Sky); Txt("Talk about this", mineText(12.5f, 500), Hex.Bone)
             }
         } else {
             Row(pill.tap(onClick = onReply), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LIcon(Lucide.Reply, 13.dp, Hex.Sky); Txt("Reply", mineText(12.5f, 500), Hex.Bone)
+                MineIcon(Phosphor.Reply, 13.dp, Hex.Sky); Txt("Reply", mineText(12.5f, 500), Hex.Bone)
             }
         }
         Row(pill.tap(onClick = onCopy), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            LIcon(Lucide.Copy, 13.dp, Hex.Mute); Txt("Copy", mineText(12.5f, 500), Hex.Bone)
+            MineIcon(Phosphor.Copy, 13.dp, Hex.Mute); Txt("Copy", mineText(12.5f, 500), Hex.Bone)
         }
     }
 }
@@ -1555,6 +1564,6 @@ private fun RememberButton(messageId: String) {
             .semantics { contentDescription = "Remember this" }
             .padding(2.dp),
     ) {
-        LIcon(Lucide.ArrowUp, 13.dp, if (busy) Hex.Sky else Hex.Mute, strokeWidth = 2f)
+        MineIcon(Phosphor.ArrowUp, 13.dp, if (busy) Hex.Sky else Hex.Mute)
     }
 }

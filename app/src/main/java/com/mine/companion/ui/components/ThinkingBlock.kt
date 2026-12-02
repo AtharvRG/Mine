@@ -44,8 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anchor.core.ui.ThinkStep
 import com.anchor.core.ui.ThinkingTrace
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.Pressable
 import com.mine.companion.ui.theme.LocalReducedMotion
 import com.mine.companion.ui.theme.Mine
@@ -100,10 +100,10 @@ fun ThinkingBlock(trace: ThinkingTrace, live: Boolean, key: String) {
             modifier = Modifier.heightIn(min = 28.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LIcon(if (lastStep?.kind == "web" && live) Lucide.Globe else Lucide.Sparkles, 12.dp, Mine.Ink3)
+                MineIcon(if (lastStep?.kind == "web" && live) Phosphor.Globe else Phosphor.Sparkle, 12.dp, Mine.Ink3)
                 ShimmerText(label, active = live)
                 if (!live && summary.isNotBlank()) Txt("· $summary", MineType.Caption, Mine.Ink4, maxLines = 1)
-                if (!live) LIcon(if (open) Lucide.ChevronUp else Lucide.ChevronDown, 12.dp, Mine.Ink4)
+                if (!live) MineIcon(if (open) Phosphor.CaretUp else Phosphor.CaretDown, 12.dp, Mine.Ink4)
             }
         }
         if (!open && peek != null) {
@@ -130,14 +130,14 @@ fun ThinkingBlock(trace: ThinkingTrace, live: Boolean, key: String) {
 private fun StepRow(step: ThinkStep) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            LIcon(
+            MineIcon(
                 when (step.kind) {
-                    "web" -> Lucide.Globe
-                    "memory" -> Lucide.Brain
-                    "link" -> Lucide.Link
-                    "wakeup" -> Lucide.AlarmClock
-                    "note" -> Lucide.NotebookText
-                    else -> Lucide.Check
+                    "web" -> Phosphor.Globe
+                    "memory" -> Phosphor.Brain
+                    "link" -> Phosphor.Link
+                    "wakeup" -> Phosphor.Alarm
+                    "note" -> Phosphor.Notebook
+                    else -> Phosphor.Check
                 },
                 11.dp, Mine.Ink4,
             )

@@ -12,9 +12,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -50,7 +53,12 @@ data class PulsingBorderParams(
 )
 
 private object NoiseTexture {
-    val bitmap: Bitmap by lazy {
+    @Volatile
+    private var cached: Bitmap? = null
+
+    fun get(): Bitmap = cached ?: synchronized(this) { cached ?: generate().also { cached = it } }
+
+    private fun generate(): Bitmap {
         val size = 100
         val px = IntArray(size * size)
         var seed = 1337L
@@ -65,7 +73,7 @@ private object NoiseTexture {
             next()
             px[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
-        Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
     }
 }
 
@@ -76,6 +84,7 @@ private class LerpState(p: PulsingBorderParams) {
     var pulse = p.pulse
     var smoke = p.smoke
     var time = 0f
+    var uploadedParams: PulsingBorderParams? = null
 }
 
 @Composable
@@ -90,10 +99,18 @@ private fun PulsingBorder33(params: PulsingBorderParams, modifier: Modifier, res
     val latest by rememberUpdatedState(params)
     val lerp = remember { LerpState(params) }
     val frame = remember { mutableLongStateOf(0L) }
-    val shader = remember {
+    val noiseBmp by produceState<Bitmap?>(null) {
+        value = withContext(Dispatchers.Default) { runCatching { NoiseTexture.get() }.getOrNull() }
+    }
+    val bmp = noiseBmp
+    if (bmp == null) {
+        PulsingBorderFallback(params, modifier)
+        return
+    }
+    val shader = remember(bmp) {
         runCatching {
             RuntimeShader(PULSING_BORDER_AGSL).apply {
-                val noise = BitmapShader(NoiseTexture.bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+                val noise = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
                 noise.filterMode = BitmapShader.FILTER_MODE_NEAREST
                 setInputShader("u_noise", noise)
             }
@@ -143,41 +160,40 @@ private fun PulsingBorder33(params: PulsingBorderParams, modifier: Modifier, res
                 }
                 .drawWithCache {
                     val brush = runCatching { ShaderBrush(shader) }.getOrNull()
-                    runCatching {
+                    if (brush != null) {
                         shader.setFloatUniform("u_resolution", size.width, size.height)
                         shader.setFloatUniform("u_px", 1f / min(size.width, size.height).coerceAtLeast(1f))
+                        lerp.uploadedParams = null
                     }
                     onDrawBehind {
                         frame.longValue
                         val p = latest
-                        var drawn = false
                         if (brush != null) {
-                            drawn = runCatching {
+                            if (lerp.uploadedParams != p) {
+                                lerp.uploadedParams = p
                                 shader.setFloatUniform("u_scale", p.scale)
-                                shader.setFloatUniform("u_time", lerp.time)
                                 setColor(shader, "u_colorBack", p.colorBack)
                                 for (i in 0 until 5) setColor(shader, "u_c$i", p.colors.getOrElse(i) { Color.Transparent })
                                 shader.setFloatUniform("u_colorsCount", min(p.colors.size, 5).toFloat())
                                 shader.setFloatUniform("u_roundness", p.roundness)
-                                shader.setFloatUniform("u_thickness", lerp.thickness)
                                 shader.setFloatUniform("u_marginLeft", p.margin)
                                 shader.setFloatUniform("u_marginRight", p.margin)
                                 shader.setFloatUniform("u_marginTop", p.margin)
                                 shader.setFloatUniform("u_marginBottom", p.margin)
                                 shader.setFloatUniform("u_aspectRatio", if (p.aspectSquare) 1f else 0f)
                                 shader.setFloatUniform("u_softness", p.softness)
-                                shader.setFloatUniform("u_intensity", lerp.intensity)
-                                shader.setFloatUniform("u_bloom", lerp.bloom)
                                 shader.setFloatUniform("u_spots", p.spots.toFloat())
                                 shader.setFloatUniform("u_spotSize", p.spotSize)
-                                shader.setFloatUniform("u_pulse", lerp.pulse)
-                                shader.setFloatUniform("u_smoke", lerp.smoke)
                                 shader.setFloatUniform("u_smokeSize", p.smokeSize)
-                                drawRect(brush)
-                                true
-                            }.getOrDefault(false)
-                        }
-                        if (!drawn) {
+                            }
+                            shader.setFloatUniform("u_time", lerp.time)
+                            shader.setFloatUniform("u_thickness", lerp.thickness)
+                            shader.setFloatUniform("u_intensity", lerp.intensity)
+                            shader.setFloatUniform("u_bloom", lerp.bloom)
+                            shader.setFloatUniform("u_pulse", lerp.pulse)
+                            shader.setFloatUniform("u_smoke", lerp.smoke)
+                            drawRect(brush)
+                        } else {
                             val stroke = min(size.width, size.height) * p.thickness * 0.5f
                             val radius = min(size.width, size.height) * 0.5f * p.roundness
                             drawRoundRect(p.colors.first(), cornerRadius = CornerRadius(radius), style = Stroke(stroke))

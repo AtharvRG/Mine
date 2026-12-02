@@ -45,8 +45,8 @@ import com.mine.companion.store.mineDispatch
 import com.mine.companion.store.mineSelect
 import com.mine.companion.ui.icons.IconDeterministicCheck
 import com.mine.companion.ui.icons.IconLivingNote
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.Fx
 import com.mine.companion.ui.primitives.FxSwap
 import com.mine.companion.ui.primitives.Pressable
@@ -267,11 +267,11 @@ fun TopStatusBarHeader(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (variant == HeaderVariant.Home) {
                 Box(Modifier.padding(end = 0.dp).tap { dispatch(MineAction.OpenModal(ModalId.M03)) }.padding(8.dp)) {
-                    LIcon(Lucide.Menu, 18.dp, ghost)
+                    MineIcon(Phosphor.Menu, 18.dp, ghost)
                 }
             } else {
                 Box(Modifier.tap { dispatch(MineAction.Navigate(ScreenId.S14)) }.padding(8.dp)) {
-                    LIcon(Lucide.ChevronLeft, 18.dp, ghost)
+                    MineIcon(Phosphor.CaretLeft, 18.dp, ghost)
                 }
                 Row(
                     Modifier
@@ -281,7 +281,7 @@ fun TopStatusBarHeader(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Txt(title ?: if (variant == HeaderVariant.Chat) "Today" else pastDate, mineText(13f, 500), ghost)
-                    LIcon(Lucide.ChevronDown, 14.dp, ghost.copy(alpha = 0.6f))
+                    MineIcon(Phosphor.CaretDown, 14.dp, ghost.copy(alpha = 0.6f))
                 }
             }
         }
@@ -302,7 +302,7 @@ fun TopStatusBarHeader(
                 )
             }
             Box(Modifier.tap { dispatch(MineAction.OpenModal(ModalId.M02)) }.padding(8.dp)) {
-                LIcon(Lucide.SlidersHorizontal, 17.dp, ghost)
+                MineIcon(Phosphor.Sliders, 17.dp, ghost)
             }
         }
     }

@@ -44,8 +44,8 @@ import com.mine.companion.store.PersonaType
 import com.mine.companion.store.ScreenId
 import com.mine.companion.store.mineDispatch
 import com.mine.companion.store.mineSelect
-import com.mine.companion.ui.icons.LIcon
-import com.mine.companion.ui.icons.Lucide
+import com.mine.companion.ui.icons.MineIcon
+import com.mine.companion.ui.icons.Phosphor
 import com.mine.companion.ui.primitives.MineField
 import com.mine.companion.ui.primitives.NativeCheckbox
 import com.mine.companion.ui.primitives.Pressable
@@ -102,7 +102,7 @@ fun S02Welcome() {
             PrimaryButton("Quick setup", dark = true, content = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Txt("Quick setup · 1 minute", mineText(14f, 500), Hex.Cream)
-                    LIcon(Lucide.ArrowRight, 16.dp, Hex.Cream)
+                    MineIcon(Phosphor.ArrowRight, 16.dp, Hex.Cream)
                 }
             }) {
                 dispatch(MineAction.SetOnboardingFastPath(true))
@@ -256,10 +256,10 @@ private fun TimeStepper(label: String, minute: Int, alignEnd: Boolean = false, o
         Txt(label, mineText(12f), Hex.Zinc500)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Pressable(onClick = { onChange((minute - 30 + 1440) % 1440) }, feel = MineMotion.Press.Icon, label = "Earlier",
-                modifier = Modifier.size(34.dp).background(Color.Black.copy(alpha = 0.06f), CircleShape)) { LIcon(Lucide.ChevronLeft, 16.dp, Hex.Jet) }
+                modifier = Modifier.size(34.dp).background(Color.Black.copy(alpha = 0.06f), CircleShape)) { MineIcon(Phosphor.CaretLeft, 16.dp, Hex.Jet) }
             Txt(fmt(minute), mineText(18f, 700).num(), Hex.Jet)
             Pressable(onClick = { onChange((minute + 30) % 1440) }, feel = MineMotion.Press.Icon, label = "Later",
-                modifier = Modifier.size(34.dp).background(Color.Black.copy(alpha = 0.06f), CircleShape)) { LIcon(Lucide.ChevronRight, 16.dp, Hex.Jet) }
+                modifier = Modifier.size(34.dp).background(Color.Black.copy(alpha = 0.06f), CircleShape)) { MineIcon(Phosphor.CaretRight, 16.dp, Hex.Jet) }
         }
     }
 }
@@ -387,7 +387,7 @@ private fun PermissionCard(title: String, body: String, granted: Boolean, requir
         }
         if (granted) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                LIcon(Lucide.Check, 15.dp, Hex.Moss)
+                MineIcon(Phosphor.Check, 15.dp, Hex.Moss)
                 Txt("On", mineText(13f, 500), Hex.Moss)
             }
         } else {

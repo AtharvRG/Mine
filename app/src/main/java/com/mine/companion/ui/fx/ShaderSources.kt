@@ -115,7 +115,11 @@ half4 main(float2 fragCoord) {
   float sRx = mix(0.85, 1.10, smoothstep(0.04, 0.30, T));
   float sRy = mix(0.38, 0.36, smoothstep(0.04, 0.34, T));
   float2 dS = float2(X / sRx, (Y - srcY) / sRy);
-  float S1 = exp(-dot(dS, dS)) * 1.40 * bell(0.0, 0.16, 0.46, 0.64, T);
+  float dS2 = dot(dS, dS);
+  float bWarm = bell(0.0, 0.16, 0.46, 0.64, T);
+  float bPeak = bell(0.54, 0.68, 0.86, 0.97, T);
+  float bHalo = bell(0.52, 0.64, 0.84, 0.95, T);
+  float S1 = exp(-dS2) * 1.40 * bWarm;
   S1 *= mix(1.0, 0.45, smoothstep(0.0, 0.22, Y - srcY));
   float2 dK = float2(X / 0.62, (Y - srcY) / 0.15);
   float coreKeep = exp(-dot(dK, dK));
@@ -123,12 +127,13 @@ half4 main(float2 fragCoord) {
 
   float2 dH = float2(X / 1.45, (Y - srcY) / 0.052);
   float hD2 = dot(dH, dH);
-  float S2 = exp(-hD2) * 3.2 * bell(0.54, 0.68, 0.86, 0.97, T);
+  float S2 = exp(-hD2) * 3.2 * bPeak;
 
   // 5. spectral absorption
-  float dRx = mix(0.34, 0.56, smoothstep(0.06, 0.40, T));
-  float dRy = mix(0.10, 0.125, smoothstep(0.06, 0.40, T));
-  float lobe = mix(0.14, 0.22, smoothstep(0.06, 0.40, T));
+  float sAbs = smoothstep(0.06, 0.40, T);
+  float dRx = mix(0.34, 0.56, sAbs);
+  float dRy = mix(0.10, 0.125, sAbs);
+  float lobe = mix(0.14, 0.22, sAbs);
   float dyD = (Y - (srcY - 0.02)) / dRy;
   float2 dL = float2((X - lobe) / dRx, dyD);
   float2 dRt = float2((X + lobe) / dRx, dyD);
@@ -146,14 +151,14 @@ half4 main(float2 fragCoord) {
   float dcNorm = dc / 0.62;
   ambIn -= 0.20 * exp(-(dcNorm * dcNorm)) * bell(0.26, 0.40, 0.62, 0.74, T);
   float aboveH = (Y - (srcY - 0.13)) / 0.11;
-  ambIn -= 0.20 * exp(-aboveH * aboveH) * bell(0.52, 0.64, 0.84, 0.95, T);
+  ambIn -= 0.20 * exp(-aboveH * aboveH) * bHalo;
   float belowH = (Y - (srcY + 0.10)) / 0.10;
-  ambIn += 0.12 * exp(-belowH * belowH) * bell(0.52, 0.64, 0.84, 0.95, T);
+  ambIn += 0.12 * exp(-belowH * belowH) * bHalo;
   float amb = mix(ambOut, ambIn, cav) + 0.10 * frontC;
 
-  float rimW = mix(0.11, 0.07, smoothstep(0.5, 0.75, T)) * min(uRect.z, uRect.w) + 3.0;
-  float2 eA = max(p - uRect.xy, 0.0) / rimW;
-  float2 eB = max(uRect.xy + uRect.zw - p, 0.0) / rimW;
+  float invRimW = 1.0 / (mix(0.11, 0.07, smoothstep(0.5, 0.75, T)) * min(uRect.z, uRect.w) + 3.0);
+  float2 eA = max(p - uRect.xy, 0.0) * invRimW;
+  float2 eB = max(uRect.xy + uRect.zw - p, 0.0) * invRimW;
   float rimSum = exp(-eA.x) + exp(-eB.x) + exp(-eA.y) + exp(-eB.y);
   float rim = min((1.0 - exp(-rimSum)) / 0.632, 1.25);
   float rimAmp = 0.34 * smoothstep(0.06, 0.34, T) * (1.0 - smoothstep(0.92, 1.0, T)) * mix(0.75, 1.3, uv.y);
@@ -226,9 +231,7 @@ float2(0.0, 1.0)); float d = randomG(i + float2(1.0, 1.0)); float2 u = f * f *
 (3.0 - 2.0 * f); float x1 = mix(a, b, u.x); float x2 = mix(c, d, u.x); return
 mix(x1, x2, u.y); }
 
-float beat(float time) { float first = pow(abs(sin(time * TWO_PI)), 10.0); float
-second = pow(abs(sin((time - 0.15) * TWO_PI)), 10.0); return clamp(first + 0.6 *
-second, 0.0, 1.0); }
+float beat(float time) { float f1 = abs(sin(time * TWO_PI)); float f2 = f1 * f1; float f4 = f2 * f2; float first = f4 * f4 * f2; float s1 = abs(sin((time - 0.15) * TWO_PI)); float s2 = s1 * s1; float s4 = s2 * s2; float second = s4 * s4 * s2; return clamp(first + 0.6 * second, 0.0, 1.0); }
 
 float roundedBox(float2 uv, float2 halfSize, float dist, float cornerDistance,
 float thickness, float softness) { float borderDistance = abs(dist); float aa
@@ -246,17 +249,17 @@ cornerFade = smoothstep(0.0, mix(aa, thickness, softness), cornerDistance);
 cornerFade *= cornerFadeCircles; border += cornerFade; return border; }
 
 half4 main(float2 fragCoord) { float2 uvBase = fragCoord / u_resolution - 0.5;
-float canvasRatio = u_resolution.x / max(u_resolution.y, 1.0); float2 aspectUV =
-uvBase; aspectUV.x *= max(canvasRatio, 1.0); aspectUV.y /=
-min(canvasRatio, 1.0); float2 patternUV = aspectUV * max(u_scale, 0.01);
+float canvasRatio = u_resolution.x / max(u_resolution.y, 1.0); float maxRatio = max(canvasRatio, 1.0);
+float invMinRatio = 1.0 / min(canvasRatio, 1.0); float2 aspectUV = uvBase;
+aspectUV.x *= maxRatio; aspectUV.y *= invMinRatio;
+float2 patternUV = aspectUV * max(u_scale, 0.01);
 
 float firstFrameOffset = 109.0; float t = 1.2 * (u_time + firstFrameOffset);
 
 float2 borderUV = uvBase; float pulse = u_pulse * beat(0.18 * u_time);
 
-float2 halfSize = float2(0.5); borderUV.x *= max(canvasRatio, 1.0); borderUV.y
-/= min(canvasRatio, 1.0); halfSize.x *= max(canvasRatio, 1.0); halfSize.y /=
-min(canvasRatio, 1.0);
+float2 halfSize = float2(0.5); borderUV.x *= maxRatio; borderUV.y *= invMinRatio;
+halfSize.x *= maxRatio; halfSize.y *= invMinRatio;
 
 float mL = u_marginLeft; float mR = u_marginRight; float mT = u_marginTop; float
 mB = u_marginBottom; float mX = mL + mR; float mY = mT + mB;
@@ -271,8 +274,7 @@ float thickness = 0.5 * u_thickness * min(halfSize.x, halfSize.y);
 
 halfSize.x *= (1.0 - mX); halfSize.y *= (1.0 - mY);
 
-float2 centerShift = float2( (mL - mR) * max(canvasRatio, 1.0) * 0.5, (mB - mT)
-/ min(canvasRatio, 1.0) * 0.5 );
+float2 centerShift = float2( (mL - mR) * maxRatio * 0.5, (mB - mT) * invMinRatio * 0.5 );
 
 borderUV -= centerShift; halfSize -= mix(thickness, 0.0, u_softness);
 
@@ -291,26 +293,26 @@ valueNoise(2.7 * smokeUV + 0.5 * t), 0.0, 1.0); smoke -= valueNoise(3.4 *
 smokeUV - 0.5 * t); float smokeThickness = thickness + 0.2; smokeThickness =
 min(0.4, max(smokeThickness, 0.1)); smoke *= roundedBox(borderUV, halfSize,
 dist, cornerDistance, smokeThickness, 1.0); smoke = 30.0 * smoke * smoke; smoke
-*= mix(0.0, 0.5, pow(u_smoke, 2.0)); smoke *= mix(1.0, pulse, u_pulse); smoke =
+*= mix(0.0, 0.5, u_smoke * u_smoke); smoke *= mix(1.0, pulse, u_pulse); smoke =
 clamp(smoke, 0.0, 1.0); border += smoke;
 
 border = clamp(border, 0.0, 1.0);
+if (border <= 0.0001 && u_colorBack.a <= 0.0001) { return half4(0.0); }
 
 float3 blendColor = float3(0.0); float blendAlpha = 0.0; float3 addColor =
 float3(0.0); float addAlpha = 0.0;
 
 float bloom = 4.0 * u_bloom; float intensity = 1.0 + (1.0 + 4.0 * u_softness) *
-u_intensity;
-
-float angle = atan(borderUV.y, borderUV.x) / TWO_PI;
+u_intensity; float baseSpot = 0.05 + 0.6 * (u_spotSize * u_spotSize); float
+pulseTwo = 2.0 * u_pulse; float angle = atan(borderUV.y, borderUV.x) / TWO_PI;
 
 for (int colorIdx = 0; colorIdx < 5; colorIdx++) { float colorIdxF =
-float(colorIdx); if (colorIdxF < u_colorsCount) { float4 cc = colorAt(colorIdx);
+float(colorIdx); if (colorIdxF >= u_colorsCount) break; float4 cc = colorAt(colorIdx);
 float3 c = cc.rgb * cc.a; float a = cc.a;
 
   for (int spotIdx = 0; spotIdx < 4; spotIdx++) {
     float spotIdxF = float(spotIdx);
-    if (spotIdxF < u_spots) {
+    if (spotIdxF >= u_spots) break;
       float2 randVal = randomGB(float2(spotIdxF * 10.0 + 2.0, 40.0 + colorIdxF));
 
       float time = (0.1 + 0.15 * abs(sin(spotIdxF * (2.0 + colorIdxF)) * cos(spotIdxF * (2.0 + 2.5 * colorIdxF)))) * t + randVal.x * 3.0;
@@ -322,18 +324,14 @@ float3 c = cc.rgb * cc.a; float a = cc.a;
         step(mod(colorIdxF, 2.0), 0.5)
       );
 
-      float p = clamp(2.0 * u_pulse - randVal.x, 0.0, 1.0);
+      float p = clamp(pulseTwo - randVal.x, 0.0, 1.0);
       mask = mix(mask, pulse, p);
 
       float atg1 = fract(angle + time);
-      float spotSize = 0.05 + 0.6 * pow(u_spotSize, 2.0) + 0.05 * randVal.x;
-      spotSize = mix(spotSize, 0.1, p);
+      float spotSize = mix(baseSpot + 0.05 * randVal.x, 0.1, p);
       float sector = smoothstep(0.5 - spotSize, 0.5, atg1) * (1.0 - smoothstep(0.5, 0.5 + spotSize, atg1));
 
-      sector *= mask;
-      sector *= border;
-      sector *= intensity;
-      sector = clamp(sector, 0.0, 1.0);
+      sector = clamp(sector * mask * border * intensity, 0.0, 1.0);
 
       float3 srcColor = c * sector;
       float srcAlpha = a * sector;
@@ -342,10 +340,7 @@ float3 c = cc.rgb * cc.a; float a = cc.a;
       blendAlpha = blendAlpha + (1.0 - blendAlpha) * srcAlpha;
       addColor += srcColor;
       addAlpha += srcAlpha;
-    }
   }
-}
-
 }
 
 float3 accumColor = mix(blendColor, addColor, bloom); float accumAlpha =
@@ -381,6 +376,9 @@ uniform float uTexSize;
 uniform shader uPerlin;
 
 const float PI = 3.14159265358979323846;
+const float TWO_PI = 6.28318530717958647692;
+const float INV_PI = 0.31830988618379067154;
+const float INV_TWO_PI = 0.15915494309189533577;
 
 float perlin(float2 uv) {
     return float(uPerlin.eval(uv * uTexSize).r);
@@ -397,13 +395,16 @@ float offsetAt(int i) {
 }
 
 /* drawOval; alpha < 0 in the result means the pixel is outside the oval. */
-float4 drawOval(float2 polarUv, float2 polarCenter, float a, float b, bool reverseGradient, float softness) {
-    float2 p = polarUv - polarCenter;
-    float oval = (p.x * p.x) / (a * a) + (p.y * p.y) / (b * b);
+float4 drawOval(float2 polarUv, float a, float b, bool reverseGradient, float softness) {
+    float invA = 1.0 / a;
+    float invB = 1.0 / b;
+    float ox = polarUv.x * invA;
+    float oy = polarUv.y * invB;
+    float oval = ox * ox + oy * oy;
     float edge = smoothstep(1.0, 1.0 - softness, oval);
     if (edge > 0.0) {
-        float gradient = reverseGradient ? (1.0 - (p.x / a + 1.0) / 2.0) : ((p.x / a + 1.0) / 2.0);
-        gradient = mix(0.5, gradient, 0.1);
+        float gNorm = (ox + 1.0) * 0.5;
+        float gradient = mix(0.5, reverseGradient ? (1.0 - gNorm) : gNorm, 0.1);
         return float4(float3(gradient), 0.85 * edge);
     }
     return float4(0.0, 0.0, 0.0, -1.0);
@@ -468,35 +469,36 @@ half4 main(float2 fragCoord) {
     }
 
     float theta = atan(uv.y, uv.x);
-    if (theta < 0.0) theta += 2.0 * PI;
+    if (theta < 0.0) theta += TWO_PI;
 
-    float3 decomposed = float3(
-        theta / (2.0 * PI),
-        mod(theta / (2.0 * PI) + 0.5, 1.0) + 1.0,
-        abs(theta / PI - 1.0));
+    float normT = theta * INV_TWO_PI;
+    float3 decomposed = float3(normT, mod(normT + 0.5, 1.0) + 1.0, abs(theta * INV_PI - 1.0));
 
     float fnoise = flow(decomposed, radius * 0.03 - uAnimation * 0.2) - 0.5;
     theta += fnoise * mix(0.08, 0.25, uOutputVolume);
 
     float4 color = float4(1.0, 1.0, 1.0, 1.0);
+    float time20 = uTime * 0.05;
+    float bScale = mix(3.5, 2.5, uInputVolume);
 
     for (int i = 0; i < 7; i++) {
         float fi = float(i);
-        float center = fi * 0.5 * PI + 0.5 * sin(uTime / 20.0 + offsetAt(i));
-        float n = perlin(float2(mod(center + uTime * 0.05, 1.0), 0.5));
+        float center = fi * 0.5 * PI + 0.5 * sin(time20 + offsetAt(i));
+        float n = perlin(float2(mod(center + time20, 1.0), 0.5));
         float a = 0.5 + n * 0.3;
-        float b = n * mix(3.5, 2.5, uInputVolume);
+        float b = n * bScale;
         bool reverseGradient = mod(fi, 2.0) > 0.5;
-        float distTheta = min(abs(theta - center), min(abs(theta + 2.0 * PI - center), abs(theta - 2.0 * PI - center)));
-        float4 oval = drawOval(float2(distTheta, radius), float2(0.0, 0.0), a, b, reverseGradient, 0.6);
+        float distTheta = min(abs(theta - center), min(abs(theta + TWO_PI - center), abs(theta - TWO_PI - center)));
+        float4 oval = drawOval(float2(distTheta, radius), a, b, reverseGradient, 0.6);
         if (oval.a >= 0.0) {
             color.rgb = mix(color.rgb, oval.rgb, oval.a);
             color.a = max(color.a, oval.a);
         }
     }
 
-    float ringRadius1 = sharpRing(decomposed, uTime * 0.1);
-    float ringRadius2 = smoothRing(decomposed, uTime * 0.1);
+    float ringTime = uTime * 0.1;
+    float ringRadius1 = sharpRing(decomposed, ringTime);
+    float ringRadius2 = smoothRing(decomposed, ringTime);
     float inputRadius1 = radius + uInputVolume * 0.2;
     float inputRadius2 = radius + uInputVolume * 0.15;
     float opacity1 = mix(0.2, 0.6, uInputVolume);
