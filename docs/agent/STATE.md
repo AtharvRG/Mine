@@ -1,5 +1,40 @@
 # STATE (update every session; facts only)
-Updated: 2026-11-22 10:28 IST (**Ultron Persona Tuning & Recompile. All 756 tests in :core:test passed. All 53 unit tests in :app:testDebugUnitTest passed. :app:assembleDebug BUILD SUCCESSFUL.**)
+Updated: 2026-11-28 18:13 IST (**`mine-release-2026-11-28` Applied & Verified. All 834 tests in :core:test passed. :app:assembleDebug BUILD SUCCESSFUL. :app:connectedGateFixtures 4/4 passed.**)
+
+**Chat fixes, daily chat, edit and resend, message origins, voice check (2026-11-28):**
+- **Thinking shown twice**: the "working" row and the streaming reply bubble both drew the live thinking block. Now exactly one place shows work (`S15S16Chat.kt` MessageList, `streamingBotId` in UiState).
+- **Tool calls**: `EnvelopeParser` folds OpenAI-style calls (`name`/`arguments`/`parameters`/`function`, string arguments, arguments on the call) into `{tool,args}`; `Gateway.queryArg` accepts query aliases. A failed call gets one silent retry with the error fed back; repeated calls reuse the first result; tool errors are receipts only and never stored as Mine's reply. `ContextBuilder` drops stored internal-error rows from history and labels proactive messages and day changes (`MessageOrigin.historyLabel`).
+- **Fresh chat every day**: the chat shows only the current logical day (day-start rule, `UiState.todayKey`), loads all of today, refreshes at the boundary (`AppGraph` day watcher), keeps offline-queued messages visible, and shows a "Continued from yesterday" card when a conversation ran across the boundary within 75 min (`EngineMapper.bridge`).
+- **Message origins**: `MessageAttrs` gains `sub`, `reason`, `via`, `edit_of`; `MessageOrigin` names every source (Morning briefing, Midday check-in, Evening wrap-up, Night wind-down, After your call, Task nudge, You left home, Reminder / Missed reminder, Follow-up you asked for; Voice / Call note / Replied from a notification on user messages). Night anchor added. Morning briefing lists today's items. Notifications carry the title. Call nudge appears in chat only when answered.
+- **Edit and resend** (`ChatEdits`, `UiAction.EditMessage`): raw_message stays append-only; original redacted and hidden, new row with `edit_of`, every raw_event caused by the edited turn undone. 0-2 later user turns: rewound (removed and undone). 3+: only its reply is redone in place, with history cut at the original's time.
+- **Day pull**: over-pull past the top/bottom of a day moves to the previous/next day with chats (resistance, detent haptic, hint pill). Pulling the chat no longer drags the pill sheet; it closes from its handle or X only.
+- **Embedder**: re-index is durable and resumable (`AppGraph.startReindex`, `embed.reindex.done`), skips already-embedded items, purges other models' vectors only after a complete pass, shows progress on Models. `OrtRuntime` keeps the first ONNX Runtime failure reason. Build strips `libonnxruntime.so` from the sherpa AAR so one runtime serves both (`-PsherpaOwnOrt=true` reverts). HUMAN-GATED: confirm on device that voice, embeddings and Woof all load.
+- **Voice**: `VoiceMatch` (one decision for check, conversation, ambient), unified voiceprint model tags, no mixed neural/fallback comparisons; "Check it's you" test with "Someone else" try on Teach Mine your voice; "Only respond to my voice" (`voice.verify_speaker`) for offline-STT voice chat (short replies pass; other voices ignored with a notice).
+- **No emojis** in code, tests (escaped where they are test input) or docs.
+- **Verification**:
+  - `.\gradlew.bat :core:test :app:assembleDebug :app:connectedGateFixtures --console=plain`: **BUILD SUCCESSFUL** (exit code 0).
+  - `:core:test`: **834/834 tests passed** (0 failed).
+  - `:app:assembleDebug`: **BUILD SUCCESSFUL** (`app/build/outputs/apk/debug/app-debug.apk`).
+  - `:app:connectedGateFixtures`: **4/4 passed**.
+  - **Fixes applied during integration**:
+    - `app/build.gradle.kts`: Added explicit `java.util.zip.{ZipEntry, ZipInputStream, ZipOutputStream}` imports so Gradle's `java` extension doesn't shadow `java.util.zip`.
+    - `core/src/main/java/com/anchor/core/ui/ChatController.kt`: Moved `pendingEditCutoff` declaration above `init {}` so `UnconfinedTestDispatcher` drains in `init` don't hit an uninitialized `ConcurrentHashMap`.
+  - NOT RUN after this release: `:app:testDebugUnitTest`, `:app:lintDebug`, device checks.
+
+
+**Phases 1–8 Integration & Verification (2026-11-27):**
+- **Applied Phases 1–8**: Overlaid `mine-phase1.zip` through `mine-phase8.zip` from `C:\Users\Banespire\Downloads\New folder` onto the repository (excluding root `ShaderSources.kt`).
+- **Compiler & Test Fixes**:
+  - `SwitchableEmbedder.kt`: Cast `embedder as? Closeable` before calling `close()` in `closeIfIdle()`.
+  - `ChatParts.kt`: Added missing `import androidx.compose.animation.core.animateFloat` for `Spinner`.
+  - `DevScreens.kt`: Captured `val detail = e.detail` locally to allow smart cast across modules.
+  - `WorkerAiExtractionTest.kt`: Updated mock transport match from `"Worker AI"` to `"memory keeper"` to match Phase 2's `extractMemory` prompt.
+  - `ContextSensingManager.kt`: Added explicit `WifiReader.hasPermission(context)` check and `SecurityException` catch around `WifiManager.scanResults` for Android Lint `MissingPermission`.
+- **Verification Evidence**:
+  - `:core:test`: 808/808 tests passed (0 failed, exit code 0).
+  - `:app:assembleDebug`: BUILD SUCCESSFUL (exit code 0). Output APK at `app/build/outputs/apk/debug/app-debug.apk`.
+  - `:app:connectedGateFixtures`: 4/4 passed (exit code 0).
+  - `:app:lintDebug`: Ran prior to `ContextSensingManager.kt` fix; reported 10 errors (1 fixed in `ContextSensingManager.kt`, 9 pre-existing/Compose `NonObservableLocale`, `MainActivity.kt` `USE_BIOMETRIC`, `gradle.properties` `PropertyEscape`), 146 warnings. Not re-run after the `ContextSensingManager.kt` edit.
 
 **Ultron Persona Tuning & Recompile (2026-11-22):**
 - **PersonaPresets.kt Tuning**: Updated Ultron persona to humor level 4, sharpened voice directives, added grounded modern rules, and included high-low contrast cadence example within the 1600 char limit (1580 chars).
@@ -45,7 +80,6 @@ Updated: 2026-11-22 10:28 IST (**Ultron Persona Tuning & Recompile. All 756 test
   - `:core:test`: 707/707 tests passed (0 failed).
   - `:app:testDebugUnitTest`: All unit tests passed (0 failed).
   - `:app:assembleDebug`: BUILD SUCCESSFUL.
-
 
 **Wave 3 Remediation Deliverables (2026-11-16 / D-227):**
 - **P1-3 (Honest Embedder Attribution & Zero Theater Code)**: In `LiteRtEmbedder.kt`, set `version` getter to return `HASH_VERSION` (`"hash-projection-v1"`), eliminating the fake Gemma model version label when running hash projections and providing 100% transparent vector space metadata.
@@ -367,7 +401,7 @@ Updated: 2026-11-22 10:28 IST (**Ultron Persona Tuning & Recompile. All 756 test
   - `WebSecurityGuard.kt`: Added DNS resolution (`resolveDns: Boolean = false`) checking `java.net.InetAddress.getAllByName(host)`. Added explicit blocking for CGNAT (`100.64.0.0/10`), Benchmarking (`198.18.0.0/15`), IPv6 Unique-Local (`fc00::/7`), and Link-Local (`fe80::/10`).
   - `SafeWebSearchEngine.kt`: Added `readBoundedText(stream, maxBytes = 2MB)` to prevent memory exhaustion / zip-bombs. Implemented manual 3-redirect loop validating each target `Location` through `WebSecurityGuard.isSafeUrl(redirectUrl, resolveDns = true)`. Parallelized top 2-3 result content fetching with `async`/`awaitAll`.
   - `ChatContract.kt` & `ChatController.kt`: Added `val lastWebSearchQuery: String? = null` to `UiState`, set when `web_search` tool call executes.
-  - `MainActivity.kt`: Renders `🌐 Searched: "<query>"` pill in `ChatScreen` above composer row when non-null.
+  - `MainActivity.kt`: Renders `Searched: "<query>"` pill in `ChatScreen` above composer row when non-null.
   - `THIRD_PARTY_LICENSES.md`: Added `org.jsoup:jsoup:1.18.3` under MIT License with full copyright notice.
   - `ChatReplyNotifier.kt`: Added `CaptureNotifications.replyAction(context, NOTIFICATION_ID)` for inline notification shade replies, and `privacy.hide_notification_content` lockscreen privacy visibility (`VISIBILITY_PRIVATE`).
   - Verified by `SafeWebSearchSecurityTest` (8/8 PASS).
@@ -435,7 +469,7 @@ Updated: 2026-11-22 10:28 IST (**Ultron Persona Tuning & Recompile. All 756 test
 - **Pure-Kotlin Hands-Free State Machine (`HandsFreeModels.kt`, `HandsFreeStateMachine.kt`)**: Implemented `HandsFreeState` (`IDLE`, `LISTENING`, `PROCESSING`, `SPEAKING`), events, and effects in `:core`. Enforces half-duplex turn alternation: microphone strictly closed during TTS playback to prevent acoustic echo feedback loops. Stop-phrase interception ("bye", "goodbye", "stop", "exit", "cancel", "that's all", "done") immediately transitions to `IDLE`.
 - **UI State & ChatController Integration (`ChatContract.kt`, `ChatController.kt`)**: Added `handsFreeState: HandsFreeState` to `UiState`, along with `UiAction.SetHandsFree(Boolean)` and `UiAction.UpdateHandsFreeState(HandsFreeState)`.
 - **Speech Playback Completion Callback (`NativeTtsHelper.kt`)**: Added `onPlaybackComplete: (() -> Unit)?` and `UtteranceProgressListener` to trigger when speech playback finishes.
-- **Continuous Turn-Taking Loop & Silence Safety (`MainActivity.kt`)**: Added hands-free UI banner, composer toggle button (`🗣️` / `🛑`), 10-second silence timeout closing microphone to save battery, auto-dispatching transcription to LLM, and automatic TTS playback looping back to `LISTENING` after a 300ms acoustic grace period.
+- **Continuous Turn-Taking Loop & Silence Safety (`MainActivity.kt`)**: Added hands-free UI banner, composer toggle button (`` / ``), 10-second silence timeout closing microphone to save battery, auto-dispatching transcription to LLM, and automatic TTS playback looping back to `LISTENING` after a 300ms acoustic grace period.
 - **Unit & Verification Suites**: Added `HandsFreeStateMachineTest.kt` (10/10 PASS). Total test count: 606 / 606 PASS (100% GREEN).
 
 **v4 Insights & Analytics Queries Deliverables (2026-11-13, D-196):**

@@ -58,7 +58,7 @@ The single source of truth for the UI at any given moment:
 - `voiceprintEnrolled`: Boolean (True if user's acoustic voiceprint embedding is enrolled)
 - `latestInsightsReport`: FullInsightsReport? (Weekly/monthly review stats, 7-day activity bars, goal hierarchies, habit streaks, 24h heat strip, opt-in mood)
 - `handsFreeState`: HandsFreeState (IDLE, LISTENING, PROCESSING, SPEAKING; half-duplex continuous voice)
-- `webSearchEnabled`: Boolean (True when web search toggle 🌐 is active in composer)
+- `webSearchEnabled`: Boolean (True when web search toggle is active in composer)
 
 ## 1b. Structured timeline items (`ChatItem`, D-121)
 `UiState.chatItems` is composed by `ChatTimelineBuilder.build(messages, receipts, openProposals)`:
@@ -134,9 +134,9 @@ The only events the UI can trigger:
 ## 3. Adaptive UI & Layout Contract (D-199, D-208, D-213)
 - **Compact Form Factor (< 600dp width or < 400dp height)**:
   - Single-column layout with top `PrimaryScrollableTabRow` across all 10 navigation tabs (`Chat`, `Reminders`, `Provider`, `Backup`, `Debug`, `Memory`, `Board`, `Calendar`, `Insights`, `Notes`).
-  - `ChatScreen` composer row features the `🌐` web search toggle button (`Modifier.testTag("webSearchToggleButton")`) alongside hands-free, text input, audio recording, and send.
+  - `ChatScreen` composer row features the `` web search toggle button (`Modifier.testTag("webSearchToggleButton")`) alongside hands-free, text input, audio recording, and send.
 - **Large-Screen / Tablet / Foldable Form Factor (>= 600dp width && >= 400dp height)**:
-  - Vertical `NavigationRail` pinned to the start edge with category icons and labels across all 10 tabs (`Chat 💬`, `Reminders ⏰`, `Provider 🤖`, `Backup 💾`, `Debug 🛠️`, `Memory 🧠`, `Board 📋`, `Calendar 📅`, `Insights 📊`, `Notes 📝`).
+  - Vertical `NavigationRail` pinned to the start edge with category icons and labels across all 10 tabs (`Chat `, `Reminders `, `Provider `, `Backup `, `Debug `, `Memory `, `Board `, `Calendar `, `Insights `, `Notes `).
   - Dual-Pane Productivity Workspace:
     - Left Pane (48% width): `ChatScreen` with hands-free banner, web search toggle, and interactive composer.
     - Right Pane (52% width): Companion Workspace corresponding to the active tab (defaults to `InsightsScreen` or `BoardViewScreen` when Chat is active).
