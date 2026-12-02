@@ -1,33 +1,42 @@
-# HANDOFF: Audit, X-Vector Calibration, ONNX/Shader Optimization, Phosphor Icons & Hardening Complete
-Date: 2026-12-02 18:33 IST
-Status: COMPLETE FOR NO-DEVICE SCOPE (PHYSICAL DEVICE TESTS AWAITING PHONE CONNECTION)
+# HANDOFF: Post-Review Fixes Verified Offline; Prior 154/154 Moto G73 Device Gate Recorded
+Date: 2026-12-02 19:34 IST
+Status: COMPLETE FOR OFFLINE VERIFICATION; DEVICE RE-RUN PENDING RECONNECTION AFTER REVIEW FIXES
 
 ## Executive Summary
-Completed a full-codebase audit and remediation covering:
-1. **D-227 Permissions, Haptics & Biometric Safety**: Restored `VIBRATE` & `USE_BIOMETRIC` alignment, preserved UI/alarm haptics, hardened `MainActivity.showBiometricPrompt` so missing hardware/errors never silently bypass App Lock, and updated `CLAUDE.md`, `ManifestPermissionTest`, and `DECISIONS.md`.
-2. **X-Vector Enrollment, CAM++ Conditioning & 4-Band UI**: Added `VoiceAudioPrep` (DC removal, RMS leveling, raised-cosine fading + 32 ms gap, duration-weighted L2 pooling), relaxed `VoiceEnrollment.TOO_SHORT` to `1600 ms`, fixed `SherpaVoiceEngine.getInstance()` for speaker-only installs, claimed foreground mic before `AudioRecord` start on Android 14+, added SQLite readback verification in `VoiceEnrollmentSession.saveWithError`, and shipped 4 qualitative `VoiceMatch.Band` levels (`Strong match`, `Good match`, `Doubtful match`, `Not you`) + `devMode` telemetry.
-3. **ONNX Runtime, Woof TTS & Retrieval Perf**: Added `OrtRuntime.createSessionOptions()` (bounded threads, `SEQUENTIAL`, `allow_spinning=0`, optional XNNPACK), fixed `OnnxEmbedder` `SessionOptions` leak & added mini-batching (`MAX_BATCH = 8`), reused per-run KV buffers/maps in `WoofOrtGraphs`, synchronized `HfTokenizer.ByteBpe.cache`, and deduplicated `HybridRetriever` node lookups.
-4. **Updater, Export Security, Chat & Code Cleanup**: Removed `WhatsNewCatalog`, added `ReleaseNotesParser` & HTTPS redirect/prerelease/cancellation hardening in `UpdateManager`, armed one-time `KEY_POST_UPDATE_CODE` popup modal on upward version bumps in `AppMigrations`, fixed `AndroidExportManager.isCredentialMetaKey`, `ChatController.extractReplyFromJsonStream` trailing backslash decoding, `MainViewModel`/`MineStore` Wi-Fi toast `?:` inversion, decomposed `ChatController.executeChatTurn`, cleared Kotlin warnings, and eliminated all embedded emojis.
-5. **Phosphor Icons, Shaders & Option A Chat Bubbles**: Replaced `Lucide.kt` across 18 UI files with `com.adamglin:phosphor-icon:1.0.0` (`MineIcons.kt`), deleted 10 dead legacy UI/theme files, added Option A container styling to `AssistantTurn` (`S15S16Chat.kt`), and optimized AGSL shaders & hosts (`ShaderSources`, `Orb`, `PulsingBorder`, `FloatingChatPill`, `LiveWaveform`) with visual parity.
-6. **Tests**: Updated all 9 broken Compose UI `androidTest` files + `TestMineHarness.kt` for `com.mine.companion` and added `VoiceAudioPrepTest`, `ChatControllerStressTest`, `SettingsAndGatewayStressTest`, `HfTokenizerAndRetrieverStressTest`, `ExportKeyFilterTest`, and `UpdateManagerLogicTest`.
+Resolved all hardware issues discovered on `moto g73 5G` (Android 14 / SDK 34) AND all 5 independent code review findings:
+1. **ONNX Runtime + `sherpa-onnx` Shared Library Fix (D-228)**: Aligned `.gnu.version_r` (`VERS_1.28.2` + `elfHash` -> `VERS_1.27.0` + `0x27bff80`) in `app/build.gradle.kts` (`sherpaAar`) using atomic `Files.move(..., StandardCopyOption.REPLACE_EXISTING)` so `sherpa-onnx` (`ORT_API_VERSION = 26`) and `onnxruntime-android:1.27.0` (XNNPACK EP, API `[1, 27]`) share one `libonnxruntime.so`. Replaced silent `catch (_: Throwable)` blocks in `SherpaVoiceEngine.kt` with `Log.e`.
+2. **Atomic SQLite Upserts (`AndroidStorage.kt`)**: Eliminated live startup `UNIQUE constraint failed: reliability_state.id (code 1555)` (which flipped Home into `BootRecoveryScreen`) by converting `saveReliabilityState` and `saveSoulFactInternal` to atomic `INSERT ... ON CONFLICT(id) DO UPDATE`, verified with a 24-coroutine concurrent upsert test (`AndroidStorageTest.kt`).
+3. **3-Action Notification Limit, Boot Hook & Test Isolation**: Extracted `AlarmReceiver.silenceAction` shared across DirectBoot and fallback, trimmed `AlarmTier.ALARM` to 3 visible actions (`Done`, `Snooze 10m`, `Reply`) so SystemUI never clips `Reply`, added `CaptureNotifications.replyAction` to fallback notifications, added `QuickCaptureDeviceTest` `<= 3` action guard, added `BootReceiver.storageOverrideForTest` with `reliability_state` restoration & null-safe alarm cancel, isolated `ProviderDeepLinkTest` settings/single-intent launch, reset singleton in `SherpaVoiceEngineDeviceTest`, and fixed 8 additional instrumentation suites.
 
 ---
 
-## Verification Evidence (After Final Edit)
-- `.\gradlew.bat :core:test :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug :app:connectedGateFixtures :app:assembleDebug :app:compileReleaseKotlin :app:minifyReleaseWithR8 --console=plain`: **BUILD SUCCESSFUL** (exit code `0`).
-  - `:core:test`: **846/846 passed** (130 test files, 0 failed, 0 skipped).
-  - `:app:testDebugUnitTest`: **60/60 passed** (14 test files, 0 failed, 0 skipped).
-  - `:app:compileDebugAndroidTestKotlin`: **PASSED**.
-  - `:app:lintDebug`: **PASSED** (0 errors; `app/build/reports/lint-results-debug.sarif`).
+## Verification Evidence
+### Post-Final-Edit Suite (Ran AFTER all 6 review edits)
+- `.\gradlew.bat :core:test :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug :app:connectedGateFixtures :app:assembleDebug :app:compileReleaseKotlin :app:minifyReleaseWithR8 --console=plain`: **BUILD SUCCESSFUL** (`exit code 0`).
+  - `:core:test`: **846/846 passed** (130 XML files, `0` failed, `0` errors, `0` skipped).
+  - `:app:testDebugUnitTest`: **60/60 passed** (14 XML files, `0` failed, `0` errors, `0` skipped).
+  - `:app:compileDebugAndroidTestKotlin`: **PASSED** (all 35 instrumentation test files compile).
+  - `:app:lintDebug`: **PASSED** (`0` errors, 124 non-error items in `app/build/reports/lint-results-debug.sarif`).
   - `:app:connectedGateFixtures`: **4/4 passed**.
-  - `:app:assembleDebug`: **BUILD SUCCESSFUL** (`app/build/outputs/apk/debug/app-debug.apk`).
-  - `:app:compileReleaseKotlin` & `:app:minifyReleaseWithR8`: **BUILD SUCCESSFUL** (`:app:assembleRelease` stopped at `:app:validateSigningRelease` because `RELEASE_STORE_FILE` is intentionally unset in local uncommitted `local.properties` per P0-2).
+  - `:app:assembleDebug`, `:app:compileReleaseKotlin`, `:app:minifyReleaseWithR8`: **PASSED**.
+
+### Pre-Review-Edit Hardware Run on `moto g73 5G` (Android 14 / API 34)
+*(Ran cleanly before the phone went `offline` prior to the final 6-file review patch)*
+- `.\gradlew.bat :app:connectedDebugAndroidTest --console=plain` (unfiltered offline suite excluding `@LiveTest`) + `.\gradlew.bat :app:connectedDebugAndroidTestVerify --console=plain`: **CONNECTED GATE: PASS - 154 test(s), 0 failed, 0 errors, 0 skipped** (`exit code 0`, XML source, D-123) — including `SherpaVoiceEngineDeviceTest` (18.597s real Silero VAD + Zipformer STT + Kokoro synthesis/transcription), `EmbedderAndSensingDeviceTest` (LiteRT + ORT Java), `AndroidStorageTest` (53/53), `ExportTest`, `BootReceiverTest` (3/3), `StatusBarAlarmIconTest`, and Compose UI tests.
+- Live `moto g73 5G` checks: `am start -W` cold launch `1762ms`; post-`force-stop` relaunch `1343ms` with `ACTION_PREPARE_QUOTE` + `ACTION_SWEEP` re-armed; steady-state `dumpsys gfxinfo` GPU p50 `2ms` / p99 `3ms`, CPU+UI p50 `10ms`; `mine_reminders_v3` `mVibrationEnabled=true` (`mine_gentle_reminders_v3`/ambient/call channels `false`); zero `logcat --pid` errors.
 
 ## NOT VERIFIED
-- Physical device tests (`:app:connectedDebugAndroidTest`, `AndroidStorageTest`, `ExportTest`, `AlarmReceiverTest`, Compose UI tests, live CAM++ voiceprint enrollment/match rates, ONNX/Woof device latency, haptics/vibration) — `adb devices -l` reported zero attached devices.
+- Hardware re-run of `:app:connectedDebugAndroidTest` / `QuickCaptureDeviceTest` on `moto g73 5G` **after** the 6 post-review edits (device `10.175.0.186:5555` went `offline`).
+- `@LiveTest` network tests (`LiveSmoke15Test`, `O1SetAlarmLiveTest`; require `-PliveTests` + credentials).
+- On-device CAM++ speaker x-vector enrollment match rate/latency (`/data/local/tmp/models/speaker/` is not staged on the phone).
+- Physical vibration motor hardware output (Moto G73 motor broken per `adb-checks`).
+- Physical reboot persistence check (`adb-checks` requires explicit user approval) and signed release APK (`RELEASE_STORE_FILE` intentionally unset in local uncommitted `local.properties` per P0-2).
 
 ## Current Failing Tests
-- None in JVM (`:core:test`, `:app:testDebugUnitTest`), Lint (`:app:lintDebug`), Gate Fixtures, or Debug/Release R8 compilation.
+- None in post-final-edit offline/compile/lint/R8 suites; `0` failures in the prior 154-test Moto G73 run.
+
+## Noticed, Not Changed
+- `ReminderActionReceiver.kt:56` reads `app?.sharedStorage?.await()` directly instead of `app?.ensureStorageInitialized()?.await()`; tracked in `TASKS.md`.
 
 ## Next Step
-Connect the physical Android 14+ phone (`moto g73 5G`) via USB/wireless ADB and run `.\gradlew.bat :app:connectedDebugAndroidTest --console=plain` (plus verify x-vector enrollment/check & alarm vibration on device), then sign release build once `RELEASE_STORE_FILE` is configured in `local.properties`.
+When `moto g73 5G` reconnects online: run `.\gradlew.bat :app:connectedDebugAndroidTest :app:connectedDebugAndroidTestVerify --continue --console=plain` to confirm the 6 post-review fixes (`AlarmReceiver` 3-action layout, `BootReceiverTest`/`ProviderDeepLinkTest`/`SherpaVoiceEngineDeviceTest` cleanup guards) on hardware, install `app/build/outputs/apk/debug/app-debug.apk`, optionally stage `campplus.onnx` under `/data/local/tmp/models/speaker/` for real CAM++ benchmarking, and configure `RELEASE_STORE_FILE` in `local.properties` when ready to sign `./gradlew :app:assembleRelease`.

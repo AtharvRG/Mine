@@ -970,4 +970,10 @@ Rejected: printing only the first line of the message (the diagnostic fields `Al
 - **Reason:** Previous Zero Vibration Protocol stemmed from one device's damaged motor and conflicted with user preference to ship rich haptics on working Android 14+ devices while preserving privacy/lock safety.
 - **Rejected:** Stripping `RichHaptics` and alarm vibration across all user devices.
 
-(Next free: D-228. Add: date, decision, reason, rejected.)
+## D-228 (2026-12-02) — Shared ONNX Runtime ELF Symbol Alignment and Atomic SQLite Upserts
+- **Decision:** In `app/build.gradle.kts` (`sherpaAar`), align `VERS_*` `.gnu.version_r` entries and `vna_hash` (`elfHash`) on stripped `sherpa-onnx-2.0.1.aar` native libraries (`VERS_1.28.2` -> `VERS_1.27.0`) so `libsherpa-onnx-jni.so` and `libsherpa-onnx-c-api.so` (requesting `ORT_API_VERSION=26`) share `onnxruntime-android:1.27.0`'s single XNNPACK-enabled `libonnxruntime.so` (`VERS_1.27.0`, API `[1, 27]`). In `AndroidStorage.kt`, replace check-then-insert `UPDATE`+`INSERT` in `saveReliabilityState` and `saveSoulFactInternal` with single-statement `INSERT ... ON CONFLICT(id) DO UPDATE`.
+- **Reason:** Stripping `sherpa-onnx`'s `libonnxruntime.so` without symbol-version alignment broke all Sherpa native components (`Silero VAD`, `Zipformer STT`, `Kokoro TTS`, `SpeakerEmbeddingExtractor`) on Android 14 with `UnsatisfiedLinkError: cannot locate symbol "OrtGetApiBase"` (hidden by silent `catch (_: Throwable)` blocks), while non-atomic `saveReliabilityState` collided under concurrent startup initialization with `UNIQUE constraint failed: reliability_state.id (code 1555)`.
+- **Rejected:** Shipping duplicate `libonnxruntime.so` copies under a renamed SONAME, reverting to sherpa's ORT binary without XNNPACK EP (`-PsherpaOwnOrt=true`, which breaks `OrtEnvironment` Java `VERS_1.27.0`), or using `INSERT OR REPLACE` (which wipes `reliability_state.last_force_stop_detected` and `soul_fact` metadata).
+- **Proof:** `:app:connectedDebugAndroidTestVerify` PASS `154/154` on Moto G73 (Android 14 / SDK 34), clean launch + `force-stop` reconcile without startup errors, `:core:test` `846/846`, `:app:testDebugUnitTest` `60/60`, `:app:lintDebug` `0` errors, `:app:connectedGateFixtures` `4/4`, `:app:minifyReleaseWithR8` BUILD SUCCESSFUL.
+
+(Next free: D-229. Add: date, decision, reason, rejected.)
