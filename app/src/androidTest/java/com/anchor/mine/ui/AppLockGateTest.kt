@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.anchor.core.ui.UiState
 import com.mine.companion.store.MineAction
 import com.mine.companion.store.ScreenId
@@ -72,6 +73,6 @@ class AppLockGateTest {
             }
         }
 
-        compose.onNodeWithText("App lock on").assertIsDisplayed()
+        compose.onNodeWithText("App lock on").performScrollTo().assertIsDisplayed()
     }
 }

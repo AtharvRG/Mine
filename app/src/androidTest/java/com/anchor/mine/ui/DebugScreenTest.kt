@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import com.anchor.core.ui.UiAction
 import com.anchor.core.ui.UiState
@@ -61,14 +62,14 @@ class DebugScreenTest {
             }
         }
 
-        compose.onNodeWithText("Refresh").performClick()
+        compose.onNodeWithText("Refresh").performScrollTo().performClick()
         assertTrue(actions.any { it == MineAction.Engine(UiAction.RefreshStats) })
 
-        compose.onNodeWithText("Reset database…").performClick()
-        compose.onNodeWithText("Erase everything permanently").assertIsNotEnabled()
+        compose.onNodeWithText("Reset database…").performScrollTo().performClick()
+        compose.onNodeWithText("Erase everything permanently").performScrollTo().assertIsNotEnabled()
 
-        compose.onNodeWithText("Type DELETE").performTextInput("DELETE")
-        compose.onNodeWithText("Erase everything permanently").assertIsEnabled().performClick()
+        compose.onNodeWithText("Type DELETE").performScrollTo().performTextInput("DELETE")
+        compose.onNodeWithText("Erase everything permanently").performScrollTo().assertIsEnabled().performClick()
         assertTrue(actions.any { it == MineAction.Engine(UiAction.ConfirmResetDatabase(true)) })
     }
 }

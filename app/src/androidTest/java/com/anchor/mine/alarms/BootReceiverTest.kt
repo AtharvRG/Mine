@@ -164,15 +164,14 @@ class BootReceiverTest {
         BootReceiver.scheduleStorageRetry(context, 7L * 24 * 3600 * 1000L)
         val before = BootReceiver.retriesArmed
 
-        // Only this test may replace the process-wide deferred; it is restored in finally.
-        val original = app.sharedStorage
-        // Read back through the real storage: the receiver records the failure by re-opening, not
+        // Read back through the real storage: the receiver records the failure directly, not
         // through the injected (already-failed) deferred.
-        val realStorage = original.await()
+        val realStorage = app.sharedStorage.await()
+        val previousState = realStorage.getReliabilityState()
         try {
             val failed = kotlinx.coroutines.CompletableDeferred<com.anchor.core.storage.Storage>()
-            failed.completeExceptionally(IllegalStateException("KEYSTORE_LOST"))
-            app.sharedStorage = failed
+            failed.completeExceptionally(IllegalStateException("Transient SQLCipher lock"))
+            BootReceiver.storageOverrideForTest = { failed }
 
             BootReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
 
@@ -192,13 +191,14 @@ class BootReceiverTest {
                 recorded.issuesJson?.contains("Storage unavailable at boot") == true
             )
         } finally {
-            app.sharedStorage = original
-            alarmManager.cancel(android.app.PendingIntent.getBroadcast(
+            BootReceiver.storageOverrideForTest = null
+            runCatching { realStorage.saveReliabilityState(previousState) }
+            android.app.PendingIntent.getBroadcast(
                 context,
                 BootReceiver.REQUEST_CODE_STORAGE_RETRY,
                 Intent(context, BootReceiver::class.java).setAction(BootReceiver.ACTION_STORAGE_RETRY),
                 android.app.PendingIntent.FLAG_NO_CREATE or android.app.PendingIntent.FLAG_IMMUTABLE
-            ))
+            )?.let { alarmManager.cancel(it) }
         }
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import com.anchor.core.insights.ActivityHeatStrip
 import com.anchor.core.insights.DayBucket
 import com.anchor.core.insights.FullInsightsReport
@@ -56,7 +57,7 @@ class LargeScreenAdaptiveTest {
                 weeklyCompletions = listOf(10, 8, 9, 8),
                 topHabitWins = listOf("Morning Jog"),
             ),
-            goalProgress = listOf(GoalProgress("g1", "Complete Project Titanium", 10, 8, 0.8f)),
+            goalProgress = listOf(GoalProgress("g1", "Complete Project Titanium", 10, 6, 0.6f)),
             habitStreaks = listOf(HabitStreakSummary("h1", "Morning Jog", 5, 12, 1_700_000_000_000L, null)),
             activityHeatStrip = ActivityHeatStrip(hourlyCounts = List(24) { if (it in 9..17) 5 else 0 }, peakHour = 14, totalActions = 45),
             moodTrends = listOf(MoodPoint("2026-11-13", 0.75f, "Great day", 1_700_000_000_000L)),
@@ -69,11 +70,10 @@ class LargeScreenAdaptiveTest {
             }
         }
 
-        compose.onNodeWithText("Your week").assertIsDisplayed()
-        compose.onNodeWithText("80%").assertIsDisplayed()
-        compose.onNodeWithText("8").assertIsDisplayed()
-        compose.onNodeWithText("10").assertIsDisplayed()
-        compose.onNodeWithText("Busiest around 14:00.").assertIsDisplayed()
+        compose.onNodeWithText("Your week").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("80%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("60%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Busiest around 14:00.").performScrollTo().assertIsDisplayed()
     }
 
     @Test

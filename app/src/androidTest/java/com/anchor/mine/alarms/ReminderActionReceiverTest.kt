@@ -28,6 +28,7 @@ import java.util.UUID
 class ReminderActionReceiverTest {
 
     private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val cleanupReminderIds = mutableListOf<String>()
 
     @Before
     fun setup() {
@@ -39,6 +40,19 @@ class ReminderActionReceiverTest {
         }
     }
 
+    @org.junit.After
+    fun teardown() = runBlocking {
+        val storage = (context.applicationContext as MineApp).sharedStorage.await()
+        val scheduler = AndroidAlarmScheduler(context)
+        val dbStore = DirectBootAlarmStore(context)
+        cleanupReminderIds.forEach { id ->
+            scheduler.cancel(id)
+            storage.deleteReminder(id)
+            dbStore.removeAlarm(id)
+        }
+        cleanupReminderIds.clear()
+    }
+
     @Test
     fun testActionDone_MarksNodeDoneAndRemovesReminder() = runBlocking {
         val app = context.applicationContext as MineApp
@@ -47,6 +61,7 @@ class ReminderActionReceiverTest {
 
         val nodeId = "n_test_done_${UUID.randomUUID()}"
         val reminderId = "r_test_done_${UUID.randomUUID()}"
+        cleanupReminderIds += reminderId
 
         val node = Node(
             id = nodeId,
@@ -98,6 +113,7 @@ class ReminderActionReceiverTest {
         val now = System.currentTimeMillis()
 
         val reminderId = "r_test_snooze_${UUID.randomUUID()}"
+        cleanupReminderIds += reminderId
         val initialReminder = Reminder(id = reminderId, text = "Snooze me", fireAtMillis = now - 5000L)
         storage.saveReminder(initialReminder)
 
@@ -137,6 +153,7 @@ class ReminderActionReceiverTest {
         val now = System.currentTimeMillis()
 
         val reminderId = "r_test_silence_${UUID.randomUUID()}"
+        cleanupReminderIds += reminderId
         val initialReminder = Reminder(id = reminderId, text = "Silence me", fireAtMillis = now + 10000L)
         storage.saveReminder(initialReminder)
 

@@ -17,6 +17,7 @@ import com.mine.companion.store.MineItem
 import com.mine.companion.store.SoulCategory
 import com.mine.companion.store.SoulFact
 import com.mine.companion.store.SoulSource
+import com.mine.companion.ui.screens.S20AboutYouSoul
 import com.mine.companion.ui.screens.S22MemoryHub
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -74,10 +75,25 @@ class MemoryScreenTest {
         compose.onNodeWithText("Pay the electricity bill").assertIsDisplayed()
         compose.onNodeWithText("Book the dentist").assertIsDisplayed()
 
-        compose.onNodeWithText("Soul").performClick()
-        assertTrue(actions.contains(MineAction.SetMemoryTab(MemoryTab.Soul)))
-        state.value = state.value.copy(memoryActiveTab = MemoryTab.Soul)
-        compose.waitForIdle()
+        compose.onNodeWithText("Calendar").performClick()
+        assertTrue(actions.contains(MineAction.SetMemoryTab(MemoryTab.Agenda)))
+        compose.onNodeWithText("Trash").performClick()
+        assertTrue(actions.contains(MineAction.SetMemoryTab(MemoryTab.Trash)))
+    }
+
+    @Test
+    fun aboutYouSoul_DisplaysFacts() {
+        val state = mutableStateOf(
+            testMineState {
+                copy(soulFacts = listOf(fact("s1", "Prefers tea over coffee")))
+            }
+        )
+        compose.setContent {
+            ProvideTestMine(state) {
+                S20AboutYouSoul()
+            }
+        }
+
         compose.onNodeWithText("Prefers tea over coffee").assertIsDisplayed()
     }
 

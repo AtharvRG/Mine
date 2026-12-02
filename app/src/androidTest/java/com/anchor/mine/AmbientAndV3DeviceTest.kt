@@ -191,8 +191,8 @@ class AmbientAndV3DeviceTest {
 
         val alarmChannel = manager.getNotificationChannel(NotificationChannels.ALARM)
         assertNotNull("ALARM channel must exist", alarmChannel)
-        assertFalse("ALARM channel must NOT vibrate", alarmChannel.shouldVibrate())
-        assertNull("ALARM channel vibrationPattern must be null", alarmChannel.vibrationPattern)
+        assertTrue("ALARM channel must vibrate per P0-04 / D-227", alarmChannel.shouldVibrate())
+        assertNotNull("ALARM channel vibrationPattern must be configured", alarmChannel.vibrationPattern)
 
         val gentleChannel = manager.getNotificationChannel(NotificationChannels.GENTLE)
         assertNotNull("GENTLE channel must exist", gentleChannel)

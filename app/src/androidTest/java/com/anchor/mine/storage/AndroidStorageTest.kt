@@ -2052,6 +2052,42 @@ class AndroidStorageTest {
     }
 
     @Test
+    fun testSaveReliabilityStateAndSoulFact_ConcurrentUpsertsDoNotCollide() = runBlocking {
+        val fact = SoulFact(
+            id = "sf_concurrent_1",
+            category = "identity",
+            statement = "Concurrent upsert test",
+            confidence = 0.9,
+            source = "test",
+            origin = "user",
+            status = "active",
+            sensitive = false,
+            localOnly = false,
+            createdAt = 1_700_000_000_000L
+        )
+        (1..24).map { idx ->
+            async(Dispatchers.IO) {
+                storage.saveReliabilityState(
+                    ReliabilityState(
+                        lastCheckAt = 1000L + idx,
+                        score = "healthy",
+                        issuesJson = "[]",
+                        sweeperHeartbeat = 2000L + idx,
+                        p95LatencyMs = idx
+                    )
+                )
+                storage.saveSoulFact(fact.copy(statement = "Concurrent upsert $idx"))
+            }
+        }.awaitAll()
+
+        val savedState = storage.getReliabilityState()
+        assertEquals("healthy", savedState.score)
+        assertNotNull(savedState.lastCheckAt)
+        val savedFacts = storage.getActiveSoulFacts(includeLocalOnly = true)
+        assertEquals(1, savedFacts.count { it.id == fact.id })
+    }
+
+    @Test
     fun testGetUndoneOpIds_ReturnsBatchUndoneTokens() = runBlocking {
         val db = dbHelper.writableDatabase
         db.execSQL(

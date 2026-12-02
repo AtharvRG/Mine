@@ -90,6 +90,11 @@ class QuickCaptureDeviceTest {
                 posted.actions?.joinToString { it.title?.toString() ?: "<null>" },
             reply
         )
+        assertTrue(
+            "Notification actions must fit Android's 3-button limit so Reply is visible; actions=" +
+                posted.actions?.joinToString { it.title?.toString() ?: "<null>" },
+            (posted.actions?.size ?: 0) <= 3
+        )
         assertEquals(
             "The reply action must read back under the key the receiver uses",
             CaptureNotifications.RESULT_KEY,

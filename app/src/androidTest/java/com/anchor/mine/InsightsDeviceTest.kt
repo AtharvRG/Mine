@@ -48,7 +48,7 @@ class InsightsDeviceTest {
 
     @Test
     fun testInsightsQueries_OverRealSqlCipherStorage() = runBlocking {
-        val now = 1700000000000L
+        val now = System.currentTimeMillis()
         val weekAgo = now - 7 * 86_400_000L
 
         // 1. Insert created and closed nodes
@@ -76,12 +76,13 @@ class InsightsDeviceTest {
         // 4. User actions and mood signal
         storage.insertRawMessage("m_ins_1", "user", "Hello assistant")
         storage.recordSignal(SignalLog("sig_ins_1", now - 2000L, "mood", value = 4.0, attrs = "Good day"))
+        val queryEnd = System.currentTimeMillis() + 5_000L
 
         // Query range verification
-        val created = storage.getNodesCreatedBetween(weekAgo, now)
+        val created = storage.getNodesCreatedBetween(weekAgo, queryEnd)
         assertTrue("Created list must contain nodes", created.any { it.id == n1.id })
 
-        val closed = storage.getNodesClosedBetween(weekAgo, now)
+        val closed = storage.getNodesClosedBetween(weekAgo, queryEnd)
         assertEquals("Closed list must have 1 completed item", 1, closed.size)
         assertEquals(n1.id, closed.first().id)
 
@@ -94,7 +95,7 @@ class InsightsDeviceTest {
         assertEquals(8, habits.first().streakCurrent)
 
         // 5. Full Insights Report calculation
-        val report = storage.getFullInsightsReport(weekAgo, now, now, includeMood = true)
+        val report = storage.getFullInsightsReport(weekAgo, queryEnd, queryEnd, includeMood = true)
         assertNotNull(report)
         assertEquals(1, report.weeklyReview.completedCount)
         assertEquals(listOf("Submit Tax Return"), report.weeklyReview.wins)

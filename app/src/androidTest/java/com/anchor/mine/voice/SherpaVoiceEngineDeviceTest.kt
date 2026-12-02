@@ -25,17 +25,23 @@ class SherpaVoiceEngineDeviceTest {
     fun setUp() {
         context = InstrumentationRegistry.getInstrumentation().targetContext
         val modelsDir = context.filesDir.resolve("models")
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        try {
-            automation.executeShellCommand("mkdir -p ${modelsDir.absolutePath}").close()
-            automation.executeShellCommand("cp -rf /data/local/tmp/models/* ${modelsDir.absolutePath}/").close()
-            automation.executeShellCommand("chmod -R 777 ${modelsDir.absolutePath}").close()
-            Thread.sleep(1000)
-        } catch (_: Exception) {}
+        val tmpRoot = File("/data/local/tmp/models")
+        if (tmpRoot.exists()) {
+            modelsDir.mkdirs()
+            for (sub in listOf("vad", "stt", "tts")) {
+                val src = File(tmpRoot, sub)
+                val dst = File(modelsDir, sub)
+                if (src.exists()) {
+                    if (dst.exists()) dst.deleteRecursively()
+                    src.copyRecursively(dst, overwrite = true)
+                }
+            }
+        }
     }
 
     @After
     fun tearDown() {
+        SherpaVoiceEngine.resetInstanceForTesting()
         engine?.close()
         engine = null
     }

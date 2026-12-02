@@ -452,7 +452,10 @@ class DatabaseMigrationTest {
             }
             assertTrue("V8 migration must create idx_embedding_owner index", embeddingIndexFound)
 
-            // Verify storage operations for embeddings
+            // Verify storage operations for embeddings (node rows are joined by getEmbeddings for local_only/status filtering)
+            db.execSQL(
+                "INSERT INTO node (id, type, title, status, created_at, updated_at, local_only) VALUES ('n_embed_1', 'task', 'Embedding migration test', 'active', 1000, 1000, 0)"
+            )
             val storage = AndroidStorage(helper)
             val testVec = com.anchor.core.retrieval.QuantVector(ByteArray(256) { 42 }, 0.05f)
             storage.saveEmbedding("node", "n_embed_1", "test-model-v1", testVec)
