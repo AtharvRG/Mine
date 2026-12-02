@@ -72,8 +72,8 @@ class AndroidOnDeviceLlmEngine(
                         val envelope = EnvelopeWriter { trySend(StreamEvent.TextDelta(it)) }
 
                         session.generateContentStream(input, object : com.google.ai.edge.litertlm.ResponseCallback {
-                            override fun onNext(chunk: String) {
-                                val out = filter.push(chunk)
+                            override fun onNext(response: String) {
+                                val out = filter.push(response)
                                 if (out.reasoning.isNotEmpty()) trySend(StreamEvent.ReasoningDelta(out.reasoning))
                                 if (out.reply.isNotEmpty()) envelope.push(out.reply)
                             }
@@ -220,6 +220,7 @@ class AndroidOnDeviceLlmEngine(
             }
         }
 
+        @Suppress("DEPRECATION")
         fun onTrimMemory(level: Int) {
             // Not on UI_HIDDEN: leaving the app for a moment shouldn't throw away a loaded model.
             val low = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||

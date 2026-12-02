@@ -24,13 +24,14 @@ import java.nio.LongBuffer
  * buffers. Each frame passes the filled part to `step` as a zero-copy slice and writes the one new
  * row back in place, so a frame costs one small copy instead of growing arrays.
  */
-class WoofOrtGraphs(private val dir: File, private val cfg: WoofConfig, threads: Int = 2) : WoofGraphs {
+class WoofOrtGraphs(
+    private val dir: File,
+    private val cfg: WoofConfig,
+    threads: Int = com.anchor.mine.retrieval.OrtRuntime.recommendedThreads(),
+) : WoofGraphs {
 
     private val env: OrtEnvironment = com.anchor.mine.retrieval.OrtRuntime.environment()
-    private val opts = OrtSession.SessionOptions().apply {
-        setIntraOpNumThreads(threads)
-        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-    }
+    private val opts = com.anchor.mine.retrieval.OrtRuntime.createSessionOptions(threads = threads)
     private val prefix: OrtSession
     private val step: OrtSession
     private val decoder: OrtSession
@@ -39,7 +40,9 @@ class WoofOrtGraphs(private val dir: File, private val cfg: WoofConfig, threads:
     private val hd = cfg.kvWidth
     private val ks: Array<FloatBuffer>
     private val vs: Array<FloatBuffer>
-    private val stepInputs = listOf("noise", "s", "pos") + (0 until L).map { "k$it" } + (0 until L).map { "v$it" }
+    private val kNames = Array(L) { "k$it" }
+    private val vNames = Array(L) { "v$it" }
+    private val stepInputs = listOf("noise", "s", "pos") + kNames + vNames
 
     init {
         fun open(name: String) = env.createSession(File(dir, name).absolutePath, opts)
@@ -99,26 +102,38 @@ class WoofOrtGraphs(private val dir: File, private val cfg: WoofConfig, threads:
         return d.slice()
     }
 
-    private inner class Run(private var p: Int, private var s: FloatArray, private var e: Float) : WoofRun {
+    private inner class Run(private var p: Int, sInit: FloatArray, private var e: Float) : WoofRun {
         override val position: Int get() = p
         override val eosLogit: Float get() = e
 
+        private val sArr = sInit
+        private val sBuf = FloatBuffer.wrap(sArr)
+        private val sShape = longArrayOf(sArr.size.toLong())
+        private val noiseShape = longArrayOf(cfg.latent.toLong())
+        private val posArr = LongArray(1)
+        private val posBuf = LongBuffer.wrap(posArr)
+        private val posShape = longArrayOf(1L)
+        private val kvShape = longArrayOf(0L, hd.toLong())
+        private val inputs = HashMap<String, OnnxTensor>(3 + 2 * L)
+
         override fun step(noise: FloatArray): FloatArray {
             check(p < cfg.maxPositions) { "Woof ran out of positions" }
-            val inputs = HashMap<String, OnnxTensor>(3 + 2 * L)
             try {
-                inputs["noise"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(noise), longArrayOf(noise.size.toLong()))
-                inputs["s"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(s), longArrayOf(s.size.toLong()))
-                inputs["pos"] = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(p.toLong())), longArrayOf(1))
-                val shape = longArrayOf(p.toLong(), hd.toLong())
+                sBuf.rewind()
+                posArr[0] = p.toLong()
+                posBuf.rewind()
+                kvShape[0] = p.toLong()
+                inputs["noise"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(noise), noiseShape)
+                inputs["s"] = OnnxTensor.createTensor(env, sBuf, sShape)
+                inputs["pos"] = OnnxTensor.createTensor(env, posBuf, posShape)
                 for (i in 0 until L) {
                     // Direct native-order buffers: ONNX Runtime reads them in place.
-                    inputs["k$i"] = OnnxTensor.createTensor(env, view(ks[i], p), shape)
-                    inputs["v$i"] = OnnxTensor.createTensor(env, view(vs[i], p), shape)
+                    inputs[kNames[i]] = OnnxTensor.createTensor(env, view(ks[i], p), kvShape)
+                    inputs[vNames[i]] = OnnxTensor.createTensor(env, view(vs[i], p), kvShape)
                 }
                 return step.run(inputs).use { r ->
                     val z = (r.get(0) as OnnxTensor).floatBuffer.toArray()
-                    s = (r.get(1) as OnnxTensor).floatBuffer.toArray()
+                    (r.get(1) as OnnxTensor).floatBuffer.get(sArr)
                     e = (r.get(2) as OnnxTensor).floatBuffer.get(0)
                     for (i in 0 until L) {
                         copyRows((r.get(3 + i) as OnnxTensor).floatBuffer, ks[i], p)
@@ -128,7 +143,8 @@ class WoofOrtGraphs(private val dir: File, private val cfg: WoofConfig, threads:
                     z
                 }
             } finally {
-                inputs.values.forEach { runCatching { it.close() } }
+                for (t in inputs.values) runCatching { t.close() }
+                inputs.clear()
             }
         }
 
@@ -138,7 +154,9 @@ class WoofOrtGraphs(private val dir: File, private val cfg: WoofConfig, threads:
     override fun decode(latents: Array<FloatArray>): FloatArray {
         if (latents.isEmpty()) return FloatArray(0)
         val flat = FloatArray(latents.size * cfg.latent)
-        latents.forEachIndexed { i, z -> System.arraycopy(z, 0, flat, i * cfg.latent, cfg.latent) }
+        for (i in latents.indices) {
+            System.arraycopy(latents[i], 0, flat, i * cfg.latent, cfg.latent)
+        }
         return OnnxTensor.createTensor(env, FloatBuffer.wrap(flat), longArrayOf(latents.size.toLong(), cfg.latent.toLong())).use { t ->
             decoder.run(mapOf("latents" to t)).use { r -> (r.get(0) as OnnxTensor).floatBuffer.toArray() }
         }

@@ -54,7 +54,11 @@ class HfTokenizer private constructor(
         if (stripAccents) t = Normalizer.normalize(t, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
         val body = model.tokenize(t)
         val room = (maxTokens - prefixIds.size - suffixIds.size).coerceAtLeast(0)
-        val ids = prefixIds + body.take(room).toIntArray() + suffixIds
+        val bodyCount = minOf(body.size, room)
+        val ids = IntArray(prefixIds.size + bodyCount + suffixIds.size)
+        System.arraycopy(prefixIds, 0, ids, 0, prefixIds.size)
+        for (i in 0 until bodyCount) ids[prefixIds.size + i] = body[i]
+        System.arraycopy(suffixIds, 0, ids, prefixIds.size + bodyCount, suffixIds.size)
         return Encoding(ids, IntArray(ids.size) { 1 })
     }
 
@@ -138,8 +142,18 @@ class HfTokenizer private constructor(
             for (m in GPT2_SPLIT.findAll(t)) {
                 val piece = m.value
                 val mapped = buildString { for (b in piece.toByteArray(Charsets.UTF_8)) append(BYTE_TO_CHAR[b.toInt() and 0xFF]) }
-                out += cache.getOrPut(mapped) { bpe(mapped) }
-                if (cache.size > 20_000) cache.clear()
+                val tokens = synchronized(cache) {
+                    val cached = cache[mapped]
+                    if (cached != null) {
+                        cached
+                    } else {
+                        val computed = bpe(mapped)
+                        if (cache.size > 20_000) cache.clear()
+                        cache[mapped] = computed
+                        computed
+                    }
+                }
+                out += tokens
             }
             return out
         }

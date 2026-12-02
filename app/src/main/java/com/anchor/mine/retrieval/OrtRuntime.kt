@@ -5,6 +5,7 @@
 package com.anchor.mine.retrieval
 
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
 
 /**
  * The one way Mine starts ONNX Runtime (search models and the Woof voice).
@@ -32,6 +33,32 @@ object OrtRuntime {
             com.anchor.core.devlog.DevLog.event("job", "ONNX Runtime couldn't start", reason)
             throw IllegalStateException(reason, t)
         }
+    }
+
+    /** Bounded big-core thread heuristic for Android 14+ SoCs without oversubscribing little cores. */
+    fun recommendedThreads(cap: Int = 4): Int =
+        Runtime.getRuntime().availableProcessors().coerceIn(2, cap)
+
+    /**
+     * Builds tuned ONNX Runtime session options for transformer/audio inference on Android 14+:
+     * graph optimizations at ALL_OPT, sequential execution, bounded intra-op threads, disabled
+     * core spin-waiting, and optional XNNPACK execution provider when supported by the binary.
+     */
+    fun createSessionOptions(
+        threads: Int = recommendedThreads(),
+        useXnnpack: Boolean = true,
+    ): OrtSession.SessionOptions {
+        val opts = OrtSession.SessionOptions()
+        opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        opts.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+        opts.setIntraOpNumThreads(threads.coerceAtLeast(1))
+        opts.setInterOpNumThreads(1)
+        runCatching { opts.addConfigEntry("session.intra_op.allow_spinning", "0") }
+        runCatching { opts.addConfigEntry("session.inter_op.allow_spinning", "0") }
+        if (useXnnpack) {
+            runCatching { opts.addXnnpack(mapOf("intra_op_num_threads" to threads.coerceAtLeast(1).toString())) }
+        }
+        return opts
     }
 
     /** Plain words plus the root technical cause. */

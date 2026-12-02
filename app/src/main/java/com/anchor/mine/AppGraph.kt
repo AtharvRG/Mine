@@ -137,19 +137,26 @@ class AppGraph(
         report()
         // Items the model couldn't embed this time; while any remain the pass isn't complete.
         var missed = 0
+        val batchSize = 8
         try {
-            for (n in todoNodes) {
+            for (batch in todoNodes.chunked(batchSize)) {
                 if (embedder.version != version) return@withLock
-                val v = embedder.embed(listOf(n.title), com.anchor.core.retrieval.Embedder.Kind.DOCUMENT).firstOrNull()
-                if (v != null && embedder.version == version) storage.saveEmbedding("node", n.id, version, v) else missed++
-                done++
+                val vecs = embedder.embed(batch.map { it.title }, com.anchor.core.retrieval.Embedder.Kind.DOCUMENT)
+                for (i in batch.indices) {
+                    val v = vecs.getOrNull(i)
+                    if (v != null && embedder.version == version) storage.saveEmbedding("node", batch[i].id, version, v) else missed++
+                    done++
+                }
                 report()
             }
-            for (f in todoFacts) {
+            for (batch in todoFacts.chunked(batchSize)) {
                 if (embedder.version != version) return@withLock
-                val v = embedder.embed(listOf(f.statement), com.anchor.core.retrieval.Embedder.Kind.DOCUMENT).firstOrNull()
-                if (v != null && embedder.version == version) storage.saveEmbedding("soul_fact", f.id, version, v) else missed++
-                done++
+                val vecs = embedder.embed(batch.map { it.statement }, com.anchor.core.retrieval.Embedder.Kind.DOCUMENT)
+                for (i in batch.indices) {
+                    val v = vecs.getOrNull(i)
+                    if (v != null && embedder.version == version) storage.saveEmbedding("soul_fact", batch[i].id, version, v) else missed++
+                    done++
+                }
                 report()
             }
             // Only a clean, complete pass under the same model marks it done and clears the old.

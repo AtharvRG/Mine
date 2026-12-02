@@ -29,6 +29,7 @@ class HybridRetriever(
 
         // 2. Vector search (int8 cosine similarity)
         val vectorHits = mutableListOf<SearchResult>()
+        val nodeCache = HashMap<String, com.anchor.core.models.Node?>()
         if (embedder != null) {
             val queryVectors = embedder.embed(listOf(query), Embedder.Kind.QUERY)
             val queryVec = queryVectors.firstOrNull()
@@ -47,14 +48,16 @@ class HybridRetriever(
                     storage.getActiveSoulFacts().associateBy { it.id }
                 } else emptyMap()
 
-                val activeNodesMap = if (scored.any { it.first == "node" }) {
-                    storage.getActiveNodes(100).associateBy { it.id }
-                } else emptyMap()
+                if (scored.any { it.first == "node" }) {
+                    for (n in storage.getActiveNodes(250)) {
+                        nodeCache[n.id] = n
+                    }
+                }
 
                 for ((ownerType, ownerId, _) in scored) {
                     when (ownerType) {
                         "node" -> {
-                            val node = activeNodesMap[ownerId] ?: storage.getNode(ownerId)
+                            val node = if (nodeCache.containsKey(ownerId)) nodeCache[ownerId] else storage.getNode(ownerId).also { nodeCache[ownerId] = it }
                             if (node != null && node.status != "archived" && node.status != "cancelled" && node.status != "done" && !node.localOnly) {
                                 val dueText = if (node.dueAt != null) "Due: ${node.dueAt}" else ""
                                 val details = "Status: ${node.status} $dueText".trim()
@@ -104,7 +107,9 @@ class HybridRetriever(
             val item = itemLookup[id] ?: return@mapNotNull null
             var multiplier = 1.0f
 
-            val node = if (id.startsWith("n_")) storage.getNode(id) else null
+            val node = if (id.startsWith("n_")) {
+                if (nodeCache.containsKey(id)) nodeCache[id] else storage.getNode(id).also { nodeCache[id] = it }
+            } else null
             if (node != null) {
                 when (node.status) {
                     "active", "in_progress" -> multiplier *= 1.0f
