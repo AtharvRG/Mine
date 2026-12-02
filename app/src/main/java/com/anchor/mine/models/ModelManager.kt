@@ -5,6 +5,7 @@
 package com.anchor.mine.models
 
 import android.content.Context
+import com.anchor.core.voice.ModelAssetKind
 import com.anchor.core.voice.ModelCatalog
 import com.anchor.mine.voice.SherpaVoiceEngine
 import com.mine.companion.store.ModelUi
@@ -65,10 +66,13 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
     fun isInstalled(e: ModelCatalog.Entry): Boolean {
         val dir = dirOf(e)
         // Models side-loaded before the manager existed have no marker but all their files.
-        return e.requiredFiles.all { File(dir, it).exists() } && (File(dir, MARKER).exists() || e.kind != com.anchor.core.voice.ModelAssetKind.EMBED)
+        // Embedders and chat models only count once verified (marker written last).
+        val needsMarker = e.kind == ModelAssetKind.EMBED || e.kind == ModelAssetKind.LLM || e.source is ModelCatalog.Source.Manifest
+        return e.requiredFiles.all { File(dir, it).exists() } && (File(dir, MARKER).exists() || !needsMarker)
     }
 
     fun refresh(activeEmbedder: String? = null, activeTts: String? = null) {
+        val activeLlm = com.anchor.mine.provider.OnDeviceModels.activeId(context)
         _state.update { cur ->
             ModelCatalog.ALL.associate { e ->
                 val prev = cur[e.id]
@@ -83,7 +87,7 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
                     progress = if (downloading) prev?.progress ?: 0f else 0f,
                     bytesOnDisk = if (isInstalled(e)) sizeOf(dirOf(e)) else 0L,
                     error = if (downloading) null else prev?.error,
-                    active = e.id == activeEmbedder || e.id == activeTts,
+                    active = e.id == activeEmbedder || e.id == activeTts || (e.kind == ModelAssetKind.LLM && e.id == activeLlm),
                 )
             }
         }
@@ -97,8 +101,9 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
     fun delete(id: String) {
         val e = ModelCatalog.byId(id) ?: return
         cancel(id)
+        if (e.id == ModelCatalog.TTS_UNDERDOG_WOOF.id) com.anchor.mine.voice.woof.WoofTts.release()
         dirOf(e).deleteRecursively()
-        if (e.kind != com.anchor.core.voice.ModelAssetKind.EMBED) SherpaVoiceEngine.reload()
+        if (e.kind.isVoice()) SherpaVoiceEngine.reload(context)
         refresh()
     }
 
@@ -115,22 +120,35 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
             _state.update { it + (id to ModelUi(state = "downloading", progress = 0f)) }
             try {
                 val files = plan(e)
-                val total = files.sumOf { it.size }.coerceAtLeast(1L)
+                val total = files.sumOf { it.size.coerceAtLeast(0L) }.coerceAtLeast(1L)
                 var doneBytes = 0L
                 val dir = dirOf(e).apply { mkdirs() }
+                // Room for what's still to come plus a margin, so a big model never fills the phone.
+                val still = files.sumOf { f -> (f.size.coerceAtLeast(0L) - existingBytes(File(dir, f.localPath))).coerceAtLeast(0L) }
+                val free = root.usableSpace
+                if (free in 1 until still + SPACE_MARGIN) {
+                    throw IOException("Not enough space: this needs ${gb(still + SPACE_MARGIN)} free and the phone has ${gb(free)}.")
+                }
+                forgetPartsFromOtherFiles(dir, files)
                 File(dir, MARKER).delete()
                 for (f in files) {
                     if (!isActive) return@launch
                     val dest = File(dir, f.localPath)
                     dest.parentFile?.mkdirs()
-                    if (!(dest.exists() && dest.length() == f.size && (f.sha256 == null || sha256(dest) == f.sha256))) {
+                    if (!(f.size >= 0 && dest.exists() && dest.length() == f.size && (f.sha256 == null || sha256(dest) == f.sha256))) {
                         fetch(f, dest) { got -> setProgress(id, (doneBytes + got).toFloat() / total) }
                     }
-                    doneBytes += f.size
+                    doneBytes += f.size.coerceAtLeast(0L)
                     setProgress(id, doneBytes.toFloat() / total)
                 }
+                if (e.id == ModelCatalog.TTS_UNDERDOG_WOOF.id) {
+                    // Refuse an export this build can't run, before it counts as installed.
+                    runCatching { com.anchor.core.voice.woof.WoofConfig.parse(File(dir, com.anchor.core.voice.woof.WoofConfig.FILE).readText()) }
+                        .onFailure { throw IOException(it.message ?: "woof_config.json can't be used") }
+                }
                 File(dir, MARKER).writeText("${e.id}\n${System.currentTimeMillis()}\n")
-                if (e.kind != com.anchor.core.voice.ModelAssetKind.EMBED) SherpaVoiceEngine.reload()
+                if (e.id == ModelCatalog.TTS_UNDERDOG_WOOF.id) com.anchor.mine.voice.woof.WoofTts.release()
+                if (e.kind.isVoice()) SherpaVoiceEngine.reload(context)
                 jobs.remove(id)
                 refresh()
                 onDone(e)
@@ -145,48 +163,116 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
 
     // ---------------------------------------------------------------------------------------
 
-    private data class PlannedFile(val url: String, val localPath: String, val size: Long, val sha256: String?)
+    /** [size] < 0: unknown (small manifest or optional file), not size-checked. [optional]: a 404 skips it. */
+    private data class PlannedFile(val url: String, val localPath: String, val size: Long, val sha256: String?, val remotePath: String? = null, val optional: Boolean = false)
+
+    /** One file in a Hugging Face repo listing. */
+    private data class TreeFile(val path: String, val size: Long, val sha256: String?)
 
     /** Resolves the catalog entry to concrete URLs, sizes and expected hashes. */
     private fun plan(e: ModelCatalog.Entry): List<PlannedFile> = when (val s = e.source) {
         is ModelCatalog.Source.Direct -> listOf(PlannedFile(s.url, s.fileName, s.sizeBytes, s.sha256))
         is ModelCatalog.Source.HuggingFace -> {
-            val out = ArrayList<PlannedFile>()
-            var url: String? = "https://huggingface.co/api/models/${s.repo}/tree/${s.revision}?recursive=true"
-            while (url != null) {
-                val req = Request.Builder().url(url).header("accept", "application/json").build()
-                val next = http.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IOException("Hugging Face listing failed (HTTP ${resp.code})")
-                    val arr = json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonArray ?: throw IOException("Unexpected listing")
-                    for (item in arr) {
-                        val o = item.jsonObject
-                        if (o["type"]?.jsonPrimitive?.contentOrNull != "file") continue
-                        val path = o["path"]?.jsonPrimitive?.contentOrNull ?: continue
-                        if (!ModelCatalog.includes(s.include, path)) continue
-                        val size = o["size"]?.jsonPrimitive?.longOrNull ?: continue
-                        val lfs = o["lfs"] as? JsonObject
-                        val sha = lfs?.get("oid")?.jsonPrimitive?.contentOrNull
-                        val enc = path.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-                        out += PlannedFile("https://huggingface.co/${s.repo}/resolve/${s.revision}/$enc", ModelCatalog.localName(s, path), lfs?.get("size")?.jsonPrimitive?.longOrNull ?: size, sha)
-                    }
-                    // Pagination: Link: <url>; rel="next"
-                    resp.header("link")?.let { Regex("""<([^>]+)>;\s*rel="next"""").find(it)?.groupValues?.get(1) }
-                }
-                url = next
-            }
+            val out = listTree(s.repo, s.revision)
+                .filter { ModelCatalog.includes(s.include, it.path) }
+                .map { PlannedFile(resolveUrl(s.repo, s.revision, it.path), ModelCatalog.localName(s, it.path), it.size, it.sha256) }
             val missing = s.include.filter { inc -> out.none { pf -> if (inc.endsWith("/")) true else ModelCatalog.localName(s, inc) == pf.localPath } && !inc.endsWith("/") }
             if (missing.isNotEmpty()) throw IOException("The model repository no longer has: ${missing.joinToString()}")
             out
+        }
+        is ModelCatalog.Source.Manifest -> {
+            val req = Request.Builder().url(s.baseUrl + s.manifest).build()
+            val text = http.newCall(req).execute().use { resp ->
+                if (resp.code == 404) throw IOException("${e.name}'s files aren't published yet (no ${s.manifest} at ${s.baseUrl.removeSuffix("/")}).")
+                if (!resp.isSuccessful) throw IOException("Couldn't read ${s.manifest} (HTTP ${resp.code})")
+                resp.body?.string().orEmpty()
+            }
+            val files = runCatching { (json.parseToJsonElement(text).jsonObject["files"] as JsonObject) }.getOrNull()
+                ?: throw IOException("${s.manifest} has no file list, so nothing can be checked. Re-run the export.")
+            val listed = files.map { (name, v) ->
+                val o = v.jsonObject
+                val sha = o["sha256"]?.jsonPrimitive?.contentOrNull ?: throw IOException("$name has no checksum in ${s.manifest}")
+                val size = o["bytes"]?.jsonPrimitive?.longOrNull ?: -1L
+                require(!name.contains("..") && !name.startsWith("/")) { "Bad file name in ${s.manifest}" }
+                PlannedFile(s.baseUrl + name, name, size, sha.lowercase())
+            }
+            // The manifest goes last, so a half-finished download never looks complete.
+            listed + s.optional.filter { o -> listed.none { it.localPath == o } }.map { PlannedFile(s.baseUrl + it, it, -1L, null, optional = true) } +
+                PlannedFile(s.baseUrl + s.manifest, s.manifest, -1L, null)
+        }
+        is ModelCatalog.Source.HuggingFacePick -> {
+            val tree = listTree(s.repo, s.revision)
+            val chosen = ModelCatalog.pick(s, tree.map { ModelCatalog.RepoFile(it.path, it.size) })
+                ?: throw IOException("${e.name}: the repository has no ${s.extension} build under ${gb(s.maxBytes)} right now.")
+            val f = tree.first { it.path == chosen.path }
+            // Without a published checksum a multi-gigabyte file can't be trusted.
+            if (f.sha256 == null) throw IOException("${e.name}: Hugging Face didn't publish a checksum for ${f.path.substringAfterLast('/')}, so Mine won't use it.")
+            listOf(PlannedFile(resolveUrl(s.repo, s.revision, f.path), s.saveAs, f.size, f.sha256, remotePath = f.path))
+        }
+    }
+
+    private fun resolveUrl(repo: String, revision: String, path: String): String {
+        val enc = path.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        return "https://huggingface.co/$repo/resolve/$revision/$enc"
+    }
+
+    /** Every file in [repo] at [revision], with sizes and (for LFS/Xet files) SHA-256. */
+    private fun listTree(repo: String, revision: String): List<TreeFile> {
+        val out = ArrayList<TreeFile>()
+        var url: String? = "https://huggingface.co/api/models/$repo/tree/$revision?recursive=true"
+        while (url != null) {
+            val req = Request.Builder().url(url).header("accept", "application/json").build()
+            val next = http.newCall(req).execute().use { resp ->
+                if (resp.code == 401 || resp.code == 403) throw IOException("Hugging Face needs a sign-in for $repo, which Mine doesn't do.")
+                if (!resp.isSuccessful) throw IOException("Hugging Face listing failed (HTTP ${resp.code})")
+                val arr = json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonArray ?: throw IOException("Unexpected listing")
+                for (item in arr) {
+                    val o = item.jsonObject
+                    if (o["type"]?.jsonPrimitive?.contentOrNull != "file") continue
+                    val path = o["path"]?.jsonPrimitive?.contentOrNull ?: continue
+                    val size = o["size"]?.jsonPrimitive?.longOrNull ?: continue
+                    val lfs = o["lfs"] as? JsonObject
+                    val sha = lfs?.get("oid")?.jsonPrimitive?.contentOrNull
+                    out += TreeFile(path, lfs?.get("size")?.jsonPrimitive?.longOrNull ?: size, sha)
+                }
+                // Pagination: Link: <url>; rel="next"
+                resp.header("link")?.let { Regex("""<([^>]+)>;\s*rel="next"""").find(it)?.groupValues?.get(1) }
+            }
+            url = next
+        }
+        return out
+    }
+
+    private fun existingBytes(dest: File): Long =
+        if (dest.exists()) dest.length() else File(dest.path + ".part").let { if (it.exists()) it.length() else 0L }
+
+    /**
+     * A picked file's name can change between attempts (a new upload). A half-download of the
+     * old pick must not be resumed into the new one, so each `.part` remembers where it came from.
+     */
+    private fun forgetPartsFromOtherFiles(dir: File, files: List<PlannedFile>) {
+        for (f in files) {
+            val remote = f.remotePath ?: continue
+            val dest = File(dir, f.localPath)
+            val origin = File(dest.path + ".source")
+            val was = if (origin.exists()) runCatching { origin.readText().trim() }.getOrNull() else null
+            if (was != remote) {
+                File(dest.path + ".part").delete()
+                if (was != null || !dest.exists()) dest.delete()
+                origin.writeText(remote)
+            }
         }
     }
 
     private fun fetch(f: PlannedFile, dest: File, onBytes: (Long) -> Unit) {
         val part = File(dest.path + ".part")
-        var have = if (part.exists()) part.length() else 0L
+        var have = if (part.exists() && f.size >= 0) part.length() else 0L
+        if (f.size < 0) part.delete()
         if (have > f.size) { part.delete(); have = 0 }
         val req = Request.Builder().url(f.url).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
         http.newCall(req).execute().use { resp ->
             if (resp.code == 416) { part.delete(); throw IOException("Download restarted; try again") }
+            if (f.optional && resp.code == 404) return
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} for ${dest.name}")
             val append = resp.code == 206
             if (!append) have = 0
@@ -206,7 +292,8 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
                 }
             }
         }
-        if (part.length() != f.size) throw IOException("${dest.name}: expected ${f.size} bytes, got ${part.length()}")
+        if (f.optional && !part.exists()) return
+        if (f.size >= 0 && part.length() != f.size) throw IOException("${dest.name}: expected ${f.size} bytes, got ${part.length()}")
         if (f.sha256 != null) {
             val actual = sha256(part)
             if (!actual.equals(f.sha256, ignoreCase = true)) {
@@ -244,6 +331,10 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
     private fun setFailed(id: String, msg: String) =
         _state.update { it + (id to (it[id] ?: ModelUi()).copy(state = "failed", progress = 0f, error = msg)) }
 
+    private fun gb(bytes: Long): String = if (bytes >= 1_000_000_000) "%.1f GB".format(bytes / 1e9) else "${(bytes + 500_000) / 1_000_000} MB"
+
+    private fun ModelAssetKind.isVoice() = this != ModelAssetKind.EMBED && this != ModelAssetKind.LLM
+
     private fun plain(t: Throwable): String = when (t) {
         is java.net.UnknownHostException -> "No internet connection."
         is java.net.SocketTimeoutException -> "The download stalled. Try again — it resumes where it stopped."
@@ -252,5 +343,7 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
 
     companion object {
         const val MARKER = ".complete"
+        /** Kept free beyond the download itself. */
+        private const val SPACE_MARGIN = 300L * 1024 * 1024
     }
 }

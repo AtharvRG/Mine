@@ -62,6 +62,8 @@ object VoiceSession {
         val level: Float = 0f,
         /** A plain-language problem the user can act on, e.g. no speech engine. */
         val problem: String? = null,
+        /** A quiet note, e.g. that another person's voice was ignored. */
+        val notice: String? = null,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -73,6 +75,8 @@ object VoiceSession {
     val ui: StateFlow<Ui> = _ui.asStateFlow()
 
     private val level = java.util.concurrent.atomic.AtomicReference(0f)
+    /** The last utterance was someone else's voice and was let pass (not a miss). */
+    @Volatile private var lastIgnored = false
     /** Read every frame by the waveform; cheap and lock-free. */
     fun currentLevel(): Float = level.get()
 
@@ -99,6 +103,7 @@ object VoiceSession {
         }
         chat.onAction(UiAction.SetHandsFree(true))
         NotificationReader.setConversationBusy(true, context)
+        SherpaVoiceEngine.prewarm(context)
         _ui.value = Ui(phase = Phase.LISTENING)
         loop = scope.launch { runLoop() }
     }
@@ -158,10 +163,13 @@ object VoiceSession {
                 val heard = listenOnce(ctx) ?: break // null = idle timeout or fatal problem
                 if (_ui.value.phase == Phase.PAUSED) continue
                 if (heard.isBlank()) {
+                    // Someone else talking is not the user going quiet: keep listening.
+                    if (lastIgnored) { lastIgnored = false; continue }
                     misses++
                     if (misses >= MAX_MISSES) break
                     continue
                 }
+                _ui.update { it.copy(notice = null) }
                 misses = 0
                 if (HandsFreeStateMachine.isStopWord(heard)) break
 
@@ -170,7 +178,7 @@ object VoiceSession {
                 chat.onAction(UiAction.UpdateHandsFreeState(HandsFreeState.PROCESSING))
 
                 val before = chat.state.value.chatMessages.lastOrNull()?.id
-                chat.onAction(UiAction.SendText(heard))
+                chat.onAction(UiAction.SendText(heard, via = com.anchor.core.ui.MessageAttrs.VIA_VOICE))
                 val reply = awaitReply(chat, before)
 
                 _ui.update { it.copy(phase = Phase.SPEAKING, reply = reply) }
@@ -217,7 +225,10 @@ object VoiceSession {
      * null when the session should end (long silence or no speech engine).
      */
     private suspend fun listenOnce(ctx: Context): String? {
-        val sherpa = runCatching { SherpaVoiceEngine.getInstance(ctx)?.takeIf { it.isSttAvailable } }.getOrNull()
+        val sherpa = runCatching {
+            (SherpaVoiceEngine.peek() ?: SherpaVoiceEngine.awaitWarm(6_000) ?: SherpaVoiceEngine.getInstance(ctx))
+                ?.takeIf { it.isSttAvailable }
+        }.getOrNull()
         if (sherpa != null) {
             val spoken = runCatching { listenWithSherpa(ctx, sherpa) }.getOrNull()
             if (spoken != null) return spoken
@@ -232,12 +243,17 @@ object VoiceSession {
     }
 
     private suspend fun listenWithSherpa(ctx: Context, engine: SherpaVoiceEngine): String? {
+        // Ask ambient listening to let go of the mic *before* opening ours; two recorders at
+        // once is how voice mode used to hear nothing.
+        AudioRecorderHelper.claimForegroundMic()
+        AmbientForegroundService.refresh(ctx)
+        delay(150)
         val recorder = AudioRecorderHelper(isForegroundUserMic = true)
         if (!recorder.startRecording(scope)) {
+            AudioRecorderHelper.releaseForegroundMic()
             _ui.update { it.copy(problem = "The microphone is busy. Close other apps using it and try again.") }
             return null
         }
-        AmbientForegroundService.refresh(ctx) // ambient yields the mic right away
         try {
             var noiseFloor = 0.006f
             var heardSpeech = false
@@ -269,16 +285,63 @@ object VoiceSession {
             }
             val samples = recorder.stopRecording()
             level.set(0f)
+            // "Only respond to my voice": another person's voice is let pass, not answered.
+            if (!voiceAccepted(ctx, engine, samples)) {
+                lastIgnored = true
+                _ui.update { it.copy(notice = "That didn't sound like you, so I let it pass.") }
+                return ""
+            }
             _ui.update { it.copy(phase = Phase.THINKING) }
-            return runCatching { engine.transcribe(samples).trim() }.getOrDefault("")
+            val text = runCatching { engine.transcribe(samples).trim() }.getOrDefault("")
+            if (text.isNotEmpty()) _ui.update { it.copy(heard = text) }
+            return text
         } finally {
             recorder.cancelRecording()
             level.set(0f)
         }
     }
 
+    /**
+     * True unless "Only respond to my voice" is on and this utterance clearly isn't the user's.
+     * Anything that can't be checked (no voiceprint, too short, model changed) is answered, so
+     * the check never leaves the user unheard. Same decision as the voice check and ambient.
+     */
+    private suspend fun voiceAccepted(ctx: Context, engine: SherpaVoiceEngine, samples: FloatArray): Boolean {
+        val chat = controller ?: return true
+        if (chat.state.value.profile.prefs["voice.verify_speaker"] != "1") return true
+        val app = ctx.applicationContext as? com.anchor.mine.MineApp ?: return true
+        if (!app.sharedStorage.isCompleted) return true
+        return runCatching {
+            val storage = app.sharedStorage.await()
+            val vp = storage.getVoiceprint() ?: return true
+            val seg: com.anchor.core.ambient.SpeechSegmenter = engine.newSegmenter() ?: com.anchor.core.ambient.EnergySegmenter()
+            val speech = try {
+                seg.accept(samples)
+                seg.flush()
+                seg.drain()
+            } finally {
+                (seg as? java.io.Closeable)?.close()
+            }
+            val voiced = speech.fold(FloatArray(0)) { acc, sg -> acc + sg.samples }
+            val speechMs = voiced.size * 1000L / 16_000L
+            val emb = if (speechMs >= com.anchor.core.ambient.VoiceMatch.MIN_SPEECH_MS) engine.embeddingFor(voiced, vp.modelRef) else null
+            val tLo = storage.getSetting("ambient.t_lo")?.toFloatOrNull()?.coerceIn(0.3f, 0.9f) ?: 0.60f
+            val tHi = storage.getSetting("ambient.t_hi")?.toFloatOrNull()?.coerceIn(0.4f, 0.95f) ?: 0.80f
+            val r = com.anchor.core.ambient.VoiceMatch.judge(emb, vp.toFloatArray(), vp.modelRef, engine.isSpeakerExtractorAvailable, speechMs, tLo, tHi)
+            com.anchor.core.devlog.DevLog.event("voice", "Speaker check: ${r.verdict.name.lowercase()}", "score ${"%.2f".format(java.util.Locale.ROOT, r.score)}")
+            com.anchor.core.ambient.VoiceMatch.acceptInConversation(r)
+        }.getOrDefault(true)
+    }
+
     /** Android's recogniser must run on the main thread; results stream into [Ui.heard]. */
-    private suspend fun listenWithSystem(ctx: Context): String? = withContext(Dispatchers.Main) {
+    private suspend fun listenWithSystem(ctx: Context): String? {
+        AudioRecorderHelper.claimForegroundMic()
+        AmbientForegroundService.refresh(ctx)
+        delay(150)
+        return try { listenWithSystemInner(ctx) } finally { AudioRecorderHelper.releaseForegroundMic() }
+    }
+
+    private suspend fun listenWithSystemInner(ctx: Context): String? = withContext(Dispatchers.Main) {
         val recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(ctx) }.getOrNull()
         if (recognizer == null) {
             _ui.update { it.copy(problem = "Speech recognition could not be started on this phone.") }
@@ -293,15 +356,20 @@ object VoiceSession {
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() { _ui.update { it.copy(phase = Phase.THINKING) } }
                 override fun onError(error: Int) {
-                    when (error) {
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> result.complete(null)
-                        SpeechRecognizer.ERROR_NO_MATCH -> result.complete("")
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                            _ui.update { it.copy(problem = "Mine needs microphone access for voice.") }
-                            result.complete(null)
-                        }
-                        else -> result.complete("")
+                    // Real failures end the turn with a reason; only "heard nothing" counts as a miss.
+                    // (Every error used to count as a miss, so voice quietly gave up after three.)
+                    val problem = when (error) {
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> { result.complete(null); return }
+                        SpeechRecognizer.ERROR_NO_MATCH -> { result.complete(""); return }
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Mine needs microphone access for voice."
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_AUDIO ->
+                            "The microphone is busy. Close other apps using it, or turn off listening for a moment."
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
+                            "Android's speech service needs internet. Download the offline speech model in Settings → Models."
+                        else -> "Speech recognition stopped (code $error). Tap the orb to try again."
                     }
+                    _ui.update { it.copy(problem = problem) }
+                    result.complete(null)
                 }
                 override fun onResults(results: Bundle?) {
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()

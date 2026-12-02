@@ -34,12 +34,15 @@ object ProactiveAnchorScheduler {
         val morningMs = dayStart + 3 * 3600_000L
         val middayMs = dayStart + (((startMin + endMin) / 2) - startMin) * 60_000L
         val eveningMs = dayStart + (endMin - startMin - 90) * 60_000L
+        // A short wind-down just before the day window closes.
+        val nightMs = dayStart + (endMin - startMin - 20) * 60_000L
 
         val candidates = listOf(
             "morning" to morningMs,
             "midday" to middayMs,
-            "evening" to eveningMs
-        )
+            "evening" to eveningMs,
+            "night" to nightMs,
+        ).sortedBy { it.second }
 
         val nextCandidate = candidates.firstOrNull { it.second > now + 60_000L }
             ?: run {

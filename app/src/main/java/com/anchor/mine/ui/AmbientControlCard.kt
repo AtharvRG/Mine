@@ -94,7 +94,7 @@ fun AmbientControlCard(
                         val samples = recorder.stopRecording()
                         val voiceEngine = com.anchor.mine.voice.SherpaVoiceEngine.getInstance(context)
                         val vpFloats = voiceEngine?.extractSpeakerEmbedding(samples) ?: SyntheticAudioFixtures.extractVoiceprintFromAudio(samples)
-                        val modelRef = if (voiceEngine?.isSpeakerExtractorAvailable == true) "sherpa-campplus-v1" else "sherpa-onnx-v1"
+                        val modelRef = com.anchor.core.ambient.VoiceMatch.modelRefFor(voiceEngine?.isSpeakerExtractorAvailable == true)
                         val vp = Voiceprint.fromFloatArray("vp-local", vpFloats, modelRef, System.currentTimeMillis())
                         storage?.saveVoiceprint(vp)
                     }
@@ -218,7 +218,7 @@ fun AmbientControlCard(
                                     val samples = recorder.stopRecording()
                                     val voiceEngine = com.anchor.mine.voice.SherpaVoiceEngine.getInstance(context)
                                     val vpFloats = voiceEngine?.extractSpeakerEmbedding(samples) ?: SyntheticAudioFixtures.extractVoiceprintFromAudio(samples)
-                                    val modelRef = if (voiceEngine?.isSpeakerExtractorAvailable == true) "sherpa-campplus-v1" else "sherpa-onnx-v1"
+                                    val modelRef = com.anchor.core.ambient.VoiceMatch.modelRefFor(voiceEngine?.isSpeakerExtractorAvailable == true)
                                     val vp = Voiceprint.fromFloatArray("vp-local", vpFloats, modelRef, System.currentTimeMillis())
                                     storage?.saveVoiceprint(vp)
                                 }

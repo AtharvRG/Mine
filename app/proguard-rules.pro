@@ -51,3 +51,8 @@
 # Jsoup (Safe Web Search HTML Sanitizer)
 -keep class org.jsoup.** { *; }
 -dontwarn org.jsoup.**
+
+# ONNX Runtime Java (embedders, Woof): its JNI layer looks up Java classes and fields by name,
+# so a minified release build crashes on first use unless they survive R8 untouched.
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

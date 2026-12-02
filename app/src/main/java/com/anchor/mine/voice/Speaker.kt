@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,6 +120,7 @@ object Speaker {
 
     private fun interruptCurrent() {
         runCatching { SherpaVoiceEngine.getInstance(appContext ?: return@runCatching)?.stopPlaying() }
+        runCatching { PcmStreamPlayer.stop() }
         synchronized(ttsLock) { runCatching { tts?.stop() } }
         currentUtterance?.complete(Unit)
         AmbientStatusBus.clearSpeaking()
@@ -157,30 +159,117 @@ object Speaker {
     }
 
     private suspend fun speakNow(ctx: Context, item: Item): Boolean {
-        val chunks = VoiceSpeechSanitizer.chunkSentences(item.text).ifEmpty { listOf(item.text) }
+        val chunks = firstChunkShort(VoiceSpeechSanitizer.chunkSentences(item.text).ifEmpty { listOf(item.text) })
         val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val focus = requestFocus(audio, item.kind)
         try {
-            val sherpa = SherpaVoiceEngine.getInstance(ctx)?.takeIf { it.isTtsAvailable && !hasNonLatinScript(item.text) }
-            for (chunk in chunks) {
+            // Never block a reply on loading models: use the engine if it's loaded (or finishes
+            // loading within a moment), otherwise Android's voice for this line while it warms up.
+            val nonLatin = hasNonLatinScript(item.text)
+            // Underdog Woof, when it is the chosen voice and loads; any failure falls through to the others.
+            var rest = chunks
+            if (!nonLatin && SherpaVoiceEngine.preferredTts == com.anchor.mine.voice.woof.WoofTts.ID &&
+                com.anchor.mine.voice.woof.WoofTts.ready(ctx, WARM_WAIT_MS)
+            ) {
+                val (ok, failedAt) = speakWoof(chunks, item)
                 if (isStale(item)) return false
-                AmbientStatusBus.markSpeaking(estimateMs(chunk))
-                if (sherpa != null) {
-                    val samples = sherpa.synthesize(chunk)
-                    if (samples.isEmpty()) {
-                        if (!speakWithAndroid(ctx, chunk, item.kind)) return false
-                    } else {
-                        sherpa.playBlocking(samples)
-                    }
-                } else {
+                if (failedAt < 0) return ok
+                rest = chunks.drop(failedAt)
+            }
+            val sherpa = if (nonLatin) null else (SherpaVoiceEngine.peek() ?: run {
+                SherpaVoiceEngine.prewarm(ctx)
+                SherpaVoiceEngine.awaitWarm(WARM_WAIT_MS)
+            })?.takeIf { it.isTtsAvailable }
+            if (sherpa == null) {
+                for (chunk in rest) {
+                    if (isStale(item)) return false
+                    AmbientStatusBus.markSpeaking(estimateMs(chunk))
                     if (!speakWithAndroid(ctx, chunk, item.kind)) return false
                 }
+                return !isStale(item)
             }
-            return !isStale(item)
+            return speakPipelined(ctx, sherpa, rest, item)
         } finally {
             abandonFocus(audio, focus)
         }
     }
+
+    /**
+     * Synthesizes sentence n+1 while sentence n plays, into one streaming track. The first audio
+     * starts as soon as the first (short) chunk is ready instead of after the whole reply.
+     */
+    private suspend fun speakPipelined(ctx: Context, sherpa: SherpaVoiceEngine, chunks: List<String>, item: Item): Boolean {
+            val pcm = Channel<FloatArray>(capacity = 2)
+            val failedAt = java.util.concurrent.atomic.AtomicInteger(-1)
+            // Not a child of this call: stopping must not wait for a native synth call to return.
+            val producer = scope.launch(Dispatchers.Default) {
+                try {
+                    for ((i, chunk) in chunks.withIndex()) {
+                        if (isStale(item)) break
+                        val samples = runCatching { sherpa.synthesize(chunk) }.getOrNull()
+                        if (samples == null || samples.isEmpty()) { failedAt.set(i); break }
+                        AmbientStatusBus.markSpeaking(samples.size * 1000L / sherpa.ttsSampleRate() + 300L)
+                        pcm.send(samples)
+                    }
+                } finally {
+                    pcm.close()
+                }
+            }
+            val played = sherpa.playStream(pcm, sherpa.ttsSampleRate()) { isStale(item) }
+            producer.cancel()
+            val failed = failedAt.get()
+            return when {
+                isStale(item) -> false
+                // The neural voice failed on some text: say the rest with Android's voice rather than go quiet.
+                failed >= 0 -> speakWithAndroid(ctx, chunks.drop(failed).joinToString(" "), item.kind)
+                else -> played
+            }
+    }
+
+    /**
+     * Woof: clause audio is played while the next clause is generated. Returns (played, index of
+     * the first chunk Woof couldn't say or −1), so the caller can finish with another voice.
+     */
+    private suspend fun speakWoof(chunks: List<String>, item: Item): Pair<Boolean, Int> {
+        val woof = com.anchor.mine.voice.woof.WoofTts
+        val pcm = Channel<FloatArray>(capacity = 3)
+        val failedAt = java.util.concurrent.atomic.AtomicInteger(-1)
+        val sr = woof.sampleRate
+        val abandoned = java.util.concurrent.atomic.AtomicBoolean(false)
+        val producer = scope.launch(Dispatchers.Default) {
+            try {
+                for ((i, chunk) in chunks.withIndex()) {
+                    if (isStale(item) || abandoned.get()) break
+                    var any = false
+                    val ok = woof.synthesize(chunk, { isStale(item) || abandoned.get() }) { samples ->
+                        any = true
+                        AmbientStatusBus.markSpeaking(samples.size * 1000L / sr + 300L)
+                        pcm.trySendBlocking(samples)
+                    }
+                    if (!ok && !isStale(item) && !abandoned.get()) { failedAt.set(if (any) i + 1 else i); break }
+                }
+            } finally {
+                pcm.close()
+            }
+        }
+        val played = PcmStreamPlayer.play(pcm, sr) { isStale(item) }
+        // The player may stop early (stale, track error): unblock a producer waiting to send.
+        abandoned.set(true)
+        pcm.cancel()
+        producer.join()
+        val failed = failedAt.get()
+        return played to (if (failed >= chunks.size) -1 else failed)
+    }
+
+    /** A long opening sentence is split at its first comma, so the first sound comes sooner. */
+    private fun firstChunkShort(chunks: List<String>): List<String> {
+        val first = chunks.firstOrNull() ?: return chunks
+        if (first.length <= 90) return chunks
+        val cut = Regex("""[,;:—–]\s""").findAll(first).map { it.range.first + 1 }.firstOrNull { it in 24..90 } ?: return chunks
+        return listOf(first.substring(0, cut).trim(), first.substring(cut).trim()) + chunks.drop(1)
+    }
+
+    private const val WARM_WAIT_MS = 1_200L
 
     // ---------------------------------------------------------------------------------------
     // Android TextToSpeech

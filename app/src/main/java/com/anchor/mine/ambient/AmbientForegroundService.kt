@@ -181,6 +181,7 @@ class AmbientForegroundService : Service() {
         serviceScope.launch(Dispatchers.Default) {
             for (window in extractionQueue) {
                 runCatching { processWindowExtraction(window) }
+                    .onFailure { AmbientTrace.processFailed(window.id, it.message ?: "couldn't read it") }
             }
         }
 
@@ -553,7 +554,20 @@ class AmbientForegroundService : Service() {
             )
             synchronized(pipelineLock) { pipeline = pipe }
 
-            var userPrint: FloatArray? = storage0?.let { runCatching { it.getVoiceprint() }.getOrNull() }?.toFloatArray()
+            // A print from a different speaker model than the one loaded can't be compared (the
+            // vectors live in different spaces). It is set aside and the user is asked to re-record.
+            fun usablePrint(vp: com.anchor.core.ambient.Voiceprint?): Pair<FloatArray?, String?> {
+                if (vp == null) return null to null
+                val neural = engine?.isSpeakerExtractorAvailable == true
+                return if (com.anchor.core.ambient.VoiceMatch.compatible(vp.modelRef, neural)) vp.toFloatArray() to vp.modelRef
+                else {
+                    com.anchor.core.devlog.DevLog.event("ambient", "Voiceprint needs re-recording", "made with ${vp.modelRef}, speaker model now ${if (neural) "neural" else "fallback"}")
+                    null to vp.modelRef
+                }
+            }
+            val firstPrint = usablePrint(storage0?.let { runCatching { it.getVoiceprint() }.getOrNull() })
+            var userPrint: FloatArray? = firstPrint.first
+            var userPrintRef: String? = firstPrint.second
             var printLoadedAt = System.currentTimeMillis()
             // Sample index → wall clock, so a segment's start (counted in samples) gets a real time.
             val anchors = ArrayDeque<Pair<Long, Long>>()
@@ -566,8 +580,16 @@ class AmbientForegroundService : Service() {
             }
 
             fun hand(windows: List<AmbientPipeline.ReadyWindow>) {
-                for (w in windows) transcribeQueue.trySend(w)
+                for (w in windows) {
+                    AmbientTrace.windowReady(
+                        w.id, w.startedAtMs, w.endedAtMs,
+                        w.segments.count { it.label == com.anchor.core.ambient.SpeakerLabel.USER },
+                        w.segments.count { it.label != com.anchor.core.ambient.SpeakerLabel.USER },
+                    )
+                    if (!transcribeQueue.trySend(w).isSuccess) AmbientTrace.transcribed(w.id, "none", false, "too much at once; skipped")
+                }
             }
+            var lastDropped = 0
 
             fun absorb(segs: List<com.anchor.core.ambient.VadSegment>) {
                 for (seg in segs) {
@@ -576,9 +598,9 @@ class AmbientForegroundService : Service() {
                     val t0 = wallOf(seg.startSample)
                     val t1 = t0 + seg.durationMs
                     // Speaker check per whole utterance: an x-vector needs ~0.7 s of voice to mean anything.
+                    // Always in the print's own model space; never a fallback vector against a neural print.
                     val emb = if (seg.durationMs >= 700 && userPrint != null) {
-                        runCatching { engine?.extractSpeakerEmbedding(seg.samples) }.getOrNull()
-                            ?: SyntheticAudioFixtures.extractVoiceprintFromAudio(seg.samples)
+                        runCatching { engine?.embeddingFor(seg.samples, userPrintRef) }.getOrNull()
                     } else null
                     val scored = gate.scoreSegment(t0, t1, seg.samples, emb, userPrint)
                     val ready = synchronized(pipelineLock) {
@@ -611,12 +633,23 @@ class AmbientForegroundService : Service() {
                         absorb(segmenter.drain())
                     }
                     hand(synchronized(pipelineLock) { pipe.tick(now) })
+                    val droppedNow = pipe.stats.windowsDropped
+                    if (droppedNow > lastDropped) {
+                        repeat(droppedNow - lastDropped) { AmbientTrace.dropped("drop_${now}_$it", now, "no voice matched yours") }
+                        lastDropped = droppedNow
+                    }
 
                     // A re-enrolment mid-session takes effect within five minutes.
                     if (now - printLoadedAt > 5 * 60_000L) {
                         printLoadedAt = now
                         val st = if (app != null && app.sharedStorage.isCompleted) runCatching { app.sharedStorage.await() }.getOrNull() else null
-                        st?.let { s -> runCatching { s.getVoiceprint() }.getOrNull()?.let { userPrint = it.toFloatArray() } }
+                        st?.let { s ->
+                            runCatching { s.getVoiceprint() }.getOrNull()?.let { vp ->
+                                val (print, ref) = usablePrint(vp)
+                                userPrint = print
+                                userPrintRef = ref
+                            }
+                        }
                     }
 
                     if (now - lastPersistAt >= 60_000L && app != null && app.sharedStorage.isCompleted) {
@@ -673,6 +706,7 @@ class AmbientForegroundService : Service() {
             for (w in transcribeQueue) {
                 runCatching {
                     val turns = transcribeWindow(w)
+                    AmbientTrace.transcribed(w.id, windowSttRef[w.id] ?: "sherpa_offline", turns.isNotEmpty(), if (turns.isEmpty()) "no words heard" else null)
                     if (turns.isEmpty()) return@runCatching
                     synchronized(recentTurns) {
                         recentTurns.addAll(turns)
@@ -682,7 +716,7 @@ class AmbientForegroundService : Service() {
                     extractionQueue.trySend(
                         DialogueWindowEngine.Window(id = w.id, turns = turns, startedAtMs = w.startedAtMs, endedAtMs = w.endedAtMs)
                     )
-                }
+                }.onFailure { AmbientTrace.transcribed(w.id, "none", false, it.message ?: "speech-to-text failed") }
             }
         }
     }
@@ -759,7 +793,7 @@ class AmbientForegroundService : Service() {
         val body = """{"messages":[{"role":"system","content":${json.encodeToString(sys)}},{"role":"user","content":${json.encodeToString(user)}}],"stream":true,"temperature":0.2}"""
         val sb = StringBuilder()
         return try {
-            sharedOrchestrator(app).chat(targets, body, envelopeMode = true).collect { ev ->
+            sharedOrchestrator(app).chat(targets, body, envelopeMode = true, job = "ambient").collect { ev ->
                 when (ev) {
                     is com.anchor.core.provider.StreamEvent.TextDelta -> sb.append(ev.text)
                     is com.anchor.core.provider.StreamEvent.Clear -> sb.clear()
@@ -776,8 +810,8 @@ class AmbientForegroundService : Service() {
 
     private suspend fun processWindowExtraction(liveWindow: DialogueWindowEngine.Window) {
         val app = application as? MineApp ?: return
-        if (!app.sharedStorage.isCompleted) return
-        val storage = try { app.sharedStorage.await() } catch (_: Throwable) { return }
+        if (!app.sharedStorage.isCompleted) { AmbientTrace.processFailed(liveWindow.id, "Mine was still starting"); return }
+        val storage = try { app.sharedStorage.await() } catch (_: Throwable) { AmbientTrace.processFailed(liveWindow.id, "storage unavailable"); return }
 
         val existingNodes = storage.getActiveNodes(50)
         val (sysPrompt, userPrompt) = dialogueEngine.buildExtractionPrompt(liveWindow)
@@ -816,6 +850,7 @@ class AmbientForegroundService : Service() {
             it.kind == "proposal" && it.proposedNode != null && it.summary.trim().lowercase() !in existingSummaries
         }
 
+        AmbientTrace.processed(liveWindow.id, newActionableProposals.size, if (llmResponseJson == null) "rules only (AI unavailable)" else null)
         val sId = currentSessionId ?: "amb_sess_${UUID.randomUUID()}"
         val sttRef = windowSttRef.remove(liveWindow.id) ?: "sherpa_offline"
         if (newActionableProposals.isNotEmpty()) {

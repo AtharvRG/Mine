@@ -57,6 +57,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val tierStr = intent.getStringExtra("EXTRA_TIER") ?: "ALARM"
         val fallbackTier = if (tierStr.equals("GENTLE", ignoreCase = true)) AlarmTier.GENTLE else AlarmTier.ALARM
         val isMissed = intent.getBooleanExtra("EXTRA_MISSED", false)
+        com.anchor.core.devlog.DevLog.event("reminder", "${if (isMissed) "Missed" else "Fired"} ${tierStr.lowercase()}: ${text.take(60)}", "id=$id")
         // R-54: the fallback path needs the reminder's own fire instant to record a fire the
         // sweeper will dedupe against. When the row is readable it is preferred below.
         val intentScheduledFor = intent.getLongExtra("EXTRA_SCHEDULED_FOR", 0L)
@@ -320,6 +321,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     com.anchor.mine.notifications.ProactiveMessages.post(
                         context, storage, if (isMissed) safeText else "Reminder: $safeText",
                         source = "reminder", kind = com.anchor.core.ui.MessageAttrs.KIND_REMINDER, notify = false,
+                        sub = if (isMissed) com.anchor.core.ui.MessageOrigin.SUB_MISSED else null,
                     )
                 } catch (_: Throwable) {}
 
@@ -490,7 +492,12 @@ class AlarmReceiver : BroadcastReceiver() {
                     val text = eval.notificationText
                     if (eval.shouldNotify && !text.isNullOrBlank()) {
                         // A real chat message (tagged proactive), not just a notification.
-                        val msgId = com.anchor.mine.notifications.ProactiveMessages.post(context, storage, text, source = "wakeup", notify = false)
+                        val isAnchor = eval.actionTaken == "notified_day_anchor"
+                        val msgId = com.anchor.mine.notifications.ProactiveMessages.post(
+                            context, storage, text,
+                            source = if (isAnchor) com.anchor.core.ui.MessageOrigin.SRC_ANCHOR else com.anchor.core.ui.MessageOrigin.SRC_WAKEUP,
+                            notify = false, sub = eval.originSub, reason = eval.originReason,
+                        )
                         val pState = storage.getProactiveState()
                         val dayRule = storage.getEffectiveDayRule(now)
                         val dayKey = com.anchor.core.time.DayRollover.computeDayKey(now, dayRule)
@@ -498,7 +505,15 @@ class AlarmReceiver : BroadcastReceiver() {
                             override fun now() = now
                         })
                         storage.saveProactiveState(nudgeEngine.onNudgeSent(pState, msgId, now, dayKey))
-                        com.anchor.mine.notifications.ChatReplyNotifier.notify(context, text)
+                        val originTitle = com.anchor.core.ui.MessageOrigin.forAssistant(
+                            com.anchor.core.ui.MessageAttrs.Parsed(
+                                replyTo = null,
+                                kind = com.anchor.core.ui.MessageAttrs.KIND_PROACTIVE,
+                                source = if (isAnchor) com.anchor.core.ui.MessageOrigin.SRC_ANCHOR else com.anchor.core.ui.MessageOrigin.SRC_WAKEUP,
+                                sub = eval.originSub,
+                            )
+                        )?.title
+                        com.anchor.mine.notifications.ChatReplyNotifier.notify(context, text, title = originTitle)
                         storage.markAgentWakeupState(w.id, "fired")
                     } else {
                         val finalState = if (eval.actionTaken.startsWith("suppressed_")) "cancelled" else "fired"

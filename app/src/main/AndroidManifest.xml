@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app updates from GitHub Releases. Android still asks the user to allow it, once. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Ask (once, when listening is first turned on) to be exempt from battery optimisation. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Blueprint 41 §3.1: the connectivity oracle the offline queue keys on. Normal permission,
          granted at install; without it the oracle always reports offline and nothing would send. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -85,6 +89,8 @@
         <!-- Blueprint 50 §3.14: inline reply on a reminder notification. Not exported: the
              PendingIntent that targets it is created by this app and is the only caller. -->
         <receiver android:name=".capture.QuickCaptureReceiver" android:exported="false" />
+        <!-- In-app updates (Settings → Updates): PackageInstaller reports the session result here. -->
+        <receiver android:name=".update.UpdateInstallReceiver" android:exported="false" />
         <receiver android:name=".quotes.QuoteAlarmReceiver" android:exported="false" />
         <!-- Blueprint 44: Post-call nudge receivers -->
         <receiver

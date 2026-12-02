@@ -1015,7 +1015,6 @@ private fun PortalLayer(state: PillState, geo: PillGeometry, d: Float) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PillChat(state: PillState, geo: PillGeometry, m: PillMetrics, shader: Boolean, onClose: () -> Unit) {
-    val connection = remember(state) { SheetDismissConnection(state) }
     Box(
         Modifier
             .layout { measurable, constraints ->
@@ -1061,7 +1060,8 @@ private fun PillChat(state: PillState, geo: PillGeometry, m: PillMetrics, shader
                 }
             }
             .consumeWindowInsets(WindowInsets.statusBars)
-            .nestedScroll(connection)
+            // Pulling the chat no longer drags the sheet: an over-pull in the chat moves between
+            // days. The sheet closes from its handle bar or the close button only.
             .padding(top = 12.dp),
     ) {
         CompositionLocalProvider(LocalFxActive provides state.chatLive) {
@@ -1070,33 +1070,6 @@ private fun PillChat(state: PillState, geo: PillGeometry, m: PillMetrics, shader
     }
 }
 
-private class SheetDismissConnection(private val state: PillState) : NestedScrollConnection {
-    private var active = false
-
-    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        if (!active || source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-        val used = maxOf(available.y, -state.roomAbovePx())
-        if (used < 0f) state.dragBy(used)
-        return Offset(0f, used)
-    }
-
-    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (source != NestedScrollSource.UserInput || available.y <= 0f || !state.isOpen) return Offset.Zero
-        if (!active) {
-            active = true
-            state.beginDrag()
-        }
-        state.dragBy(available.y)
-        return Offset(0f, available.y)
-    }
-
-    override suspend fun onPreFling(available: Velocity): Velocity {
-        if (!active) return Velocity.Zero
-        active = false
-        state.release(available.y)
-        return available
-    }
-}
 
 private suspend fun PointerInputScope.pillGestures(state: PillState, scope: CoroutineScope, onHold: () -> Unit) {
     awaitEachGesture {

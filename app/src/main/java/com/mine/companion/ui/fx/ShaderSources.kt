@@ -360,107 +360,158 @@ color += (fract(sin(dot(fragCoord, float2(12.9898, 78.233))) * 43758.5453)
 
 return half4(half3(color), half(opacity)); } """
 
-const val ORB_AGSL = """ uniform float2 uCenter; uniform float uRadiusPx;
-uniform float uTime; uniform float uAnimation; uniform float uInverted; uniform
-float4 uOffA; uniform float4 uOffB; uniform float3 uColor1; uniform float3
-uColor2; uniform float uInputVolume; uniform float uOutputVolume; uniform float
-uOpacity; uniform float uTexSize; uniform shader uPerlin;
+// The orb shader, ported line for line from the React/three.js orb (fragmentShader).
+// Keep one statement per line and never wrap: a formatter once reflowed this string so a
+// "// comment" swallowed the first line of main(), the shader stopped compiling, and the app
+// silently drew the gradient fallback instead of the orb.
+const val ORB_AGSL = """
+uniform float2 uCenter;
+uniform float uRadiusPx;
+uniform float uTime;
+uniform float uAnimation;
+uniform float uInverted;
+uniform float4 uOffA;
+uniform float4 uOffB;
+uniform float3 uColor1;
+uniform float3 uColor2;
+uniform float uInputVolume;
+uniform float uOutputVolume;
+uniform float uOpacity;
+uniform float uTexSize;
+uniform shader uPerlin;
 
 const float PI = 3.14159265358979323846;
 
-float perlin(float2 uv) { return float(uPerlin.eval(uv * uTexSize).r); }
-
-float offsetAt(int i) { if (i == 0) return uOffA.x; if (i == 1) return uOffA.y;
-if (i == 2) return uOffA.z; if (i == 3) return uOffA.w; if (i == 4) return
-uOffB.x; if (i == 5) return uOffB.y; return uOffB.z; }
-
-// drawOval with the out colour folded into the return: a < 0 means "not drawn"
-float4 drawOval(float2 polarUv, float2 polarCenter, float a, float b, bool
-reverseGradient, float softness) { float2 p = polarUv - polarCenter; float oval
-= (p.x * p.x) / (a * a) + (p.y * p.y) / (b * b); float edge =
-smoothstep(1.0, 1.0 - softness, oval); if (edge > 0.0) { float gradient =
-reverseGradient ? (1.0 - (p.x / a + 1.0) / 2.0) : ((p.x / a + 1.0) / 2.0);
-gradient = mix(0.5, gradient, 0.1); return float4(float3(gradient), 0.85 *
-edge); } return float4(0.0, 0.0, 0.0, -1.0); }
-
-float3 colorRamp(float grayscale, float3 color1, float3 color2, float3 color3,
-float3 color4) { if (grayscale < 0.33) { return mix(color1, color2, grayscale
-* 3.0); } else if (grayscale < 0.66) { return mix(color2, color3, (grayscale
-- 0.33) * 3.0); } return mix(color3, color4, (grayscale - 0.66) * 3.0); }
-
-float2 hash2(float2 p) { return fract(sin(float2(dot(p, float2(127.1, 311.7)),
-dot(p, float2(269.5, 183.3)))) * 43758.5453); }
-
-float noise2D(float2 p) { float2 i = floor(p); float2 f = fract(p); float2 u = f
-* f * (3.0 - 2.0 * f); float n = mix( mix(dot(hash2(i + float2(0.0, 0.0)), f -
-float2(0.0, 0.0)), dot(hash2(i + float2(1.0, 0.0)), f - float2(1.0, 0.0)), u.x),
-mix(dot(hash2(i + float2(0.0, 1.0)), f - float2(0.0, 1.0)), dot(hash2(i +
-float2(1.0, 1.0)), f - float2(1.0, 1.0)), u.x), u.y ); return 0.5 + 0.5 * n; }
-
-float sharpRing(float3 decomposed, float time) { float ringStart = 1.0; float
-ringWidth = 0.3; float noiseScale = 5.0; float n = mix(
-noise2D(float2(decomposed.x, time) * noiseScale), noise2D(float2(decomposed.y,
-time) * noiseScale), decomposed.z ); n = (n - 0.5) * 2.5; return ringStart + n *
-ringWidth * 1.5; }
-
-float smoothRing(float3 decomposed, float time) { float ringStart = 0.9; float
-ringWidth = 0.2; float noiseScale = 6.0; float n = mix(
-noise2D(float2(decomposed.x, time) * noiseScale), noise2D(float2(decomposed.y,
-time) * noiseScale), decomposed.z ); n = (n - 0.5) * 5.0; return ringStart + n *
-ringWidth; }
-
-float flow(float3 decomposed, float time) { return mix( perlin(float2(time,
-decomposed.x / 2.0)), perlin(float2(time, decomposed.y / 2.0)), decomposed.z );
+float perlin(float2 uv) {
+    return float(uPerlin.eval(uv * uTexSize).r);
 }
 
-half4 main(float2 fragCoord) { // three.js circle: uv*2-1 == position / radius,
-y up float2 uv = float2(fragCoord.x - uCenter.x, uCenter.y - fragCoord.y) /
-uRadiusPx; float radius = length(uv); float cover = clamp((1.0 - radius) *
-uRadiusPx + 0.5, 0.0, 1.0); if (cover <= 0.0) { return half4(0.0); }
-
-float theta = atan(uv.y, uv.x); if (theta < 0.0) theta += 2.0 * PI;
-
-float3 decomposed = float3( theta / (2.0 * PI), mod(theta / (2.0 * PI)
-+ 0.5, 1.0) + 1.0, abs(theta / PI - 1.0) );
-
-float fnoise = flow(decomposed, radius * 0.03 - uAnimation * 0.2) - 0.5; theta
-+= fnoise * mix(0.08, 0.25, uOutputVolume);
-
-float4 color = float4(1.0, 1.0, 1.0, 1.0);
-
-for (int i = 0; i < 7; i++) { float fi = float(i); float center = fi * 0.5 * PI
-+ 0.5 * sin(uTime / 20.0 + offsetAt(i)); float n = perlin(float2(mod(center +
-uTime * 0.05, 1.0), 0.5)); float a = 0.5 + n * 0.3; float b = n * mix(3.5, 2.5,
-uInputVolume); bool reverseGradient = mod(fi, 2.0) > 0.5;
-
-float distTheta = min(
-  abs(theta - center),
-  min(abs(theta + 2.0 * PI - center), abs(theta - 2.0 * PI - center))
-);
-float4 oval = drawOval(float2(distTheta, radius), float2(0.0, 0.0), a, b, reverseGradient, 0.6);
-if (oval.a >= 0.0) {
-  color.rgb = mix(color.rgb, oval.rgb, oval.a);
-  color.a = max(color.a, oval.a);
+float offsetAt(int i) {
+    if (i == 0) return uOffA.x;
+    if (i == 1) return uOffA.y;
+    if (i == 2) return uOffA.z;
+    if (i == 3) return uOffA.w;
+    if (i == 4) return uOffB.x;
+    if (i == 5) return uOffB.y;
+    return uOffB.z;
 }
 
+/* drawOval; alpha < 0 in the result means the pixel is outside the oval. */
+float4 drawOval(float2 polarUv, float2 polarCenter, float a, float b, bool reverseGradient, float softness) {
+    float2 p = polarUv - polarCenter;
+    float oval = (p.x * p.x) / (a * a) + (p.y * p.y) / (b * b);
+    float edge = smoothstep(1.0, 1.0 - softness, oval);
+    if (edge > 0.0) {
+        float gradient = reverseGradient ? (1.0 - (p.x / a + 1.0) / 2.0) : ((p.x / a + 1.0) / 2.0);
+        gradient = mix(0.5, gradient, 0.1);
+        return float4(float3(gradient), 0.85 * edge);
+    }
+    return float4(0.0, 0.0, 0.0, -1.0);
 }
 
-float ringRadius1 = sharpRing(decomposed, uTime * 0.1); float ringRadius2 =
-smoothRing(decomposed, uTime * 0.1);
+float3 colorRamp(float grayscale, float3 color1, float3 color2, float3 color3, float3 color4) {
+    if (grayscale < 0.33) {
+        return mix(color1, color2, grayscale * 3.0);
+    } else if (grayscale < 0.66) {
+        return mix(color2, color3, (grayscale - 0.33) * 3.0);
+    }
+    return mix(color3, color4, (grayscale - 0.66) * 3.0);
+}
 
-float inputRadius1 = radius + uInputVolume * 0.2; float inputRadius2 = radius +
-uInputVolume * 0.15; float opacity1 = mix(0.2, 0.6, uInputVolume); float
-opacity2 = mix(0.15, 0.45, uInputVolume);
+float2 hash2(float2 p) {
+    return fract(sin(float2(dot(p, float2(127.1, 311.7)), dot(p, float2(269.5, 183.3)))) * 43758.5453);
+}
 
-float ringAlpha1 = (inputRadius2 >= ringRadius1) ? opacity1 : 0.0; float
-ringAlpha2 = smoothstep(ringRadius2 - 0.05, ringRadius2 + 0.05, inputRadius1) *
-opacity2; float totalRingAlpha = max(ringAlpha1, ringAlpha2);
+float noise2D(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float n = mix(
+        mix(dot(hash2(i + float2(0.0, 0.0)), f - float2(0.0, 0.0)),
+            dot(hash2(i + float2(1.0, 0.0)), f - float2(1.0, 0.0)), u.x),
+        mix(dot(hash2(i + float2(0.0, 1.0)), f - float2(0.0, 1.0)),
+            dot(hash2(i + float2(1.0, 1.0)), f - float2(1.0, 1.0)), u.x),
+        u.y);
+    return 0.5 + 0.5 * n;
+}
 
-float3 ringColor = float3(1.0); color.rgb = float3(1.0) - (float3(1.0) - color.rgb) * (float3(1.0) -
-ringColor * totalRingAlpha);
+float sharpRing(float3 decomposed, float time) {
+    float ringStart = 1.0;
+    float ringWidth = 0.3;
+    float noiseScale = 5.0;
+    float n = mix(noise2D(float2(decomposed.x, time) * noiseScale), noise2D(float2(decomposed.y, time) * noiseScale), decomposed.z);
+    n = (n - 0.5) * 2.5;
+    return ringStart + n * ringWidth * 1.5;
+}
 
-float luminance = mix(color.r, 1.0 - color.r, uInverted); color.rgb =
-colorRamp(luminance, float3(0.0), uColor1, uColor2, float3(1.0));
+float smoothRing(float3 decomposed, float time) {
+    float ringStart = 0.9;
+    float ringWidth = 0.2;
+    float noiseScale = 6.0;
+    float n = mix(noise2D(float2(decomposed.x, time) * noiseScale), noise2D(float2(decomposed.y, time) * noiseScale), decomposed.z);
+    n = (n - 0.5) * 5.0;
+    return ringStart + n * ringWidth;
+}
 
-float alpha = color.a * uOpacity * cover; return half4(half3(color.rgb * alpha),
-half(alpha)); } """
+float flow(float3 decomposed, float time) {
+    return mix(perlin(float2(time, decomposed.x / 2.0)), perlin(float2(time, decomposed.y / 2.0)), decomposed.z);
+}
+
+half4 main(float2 fragCoord) {
+    /* three.js circle: uv * 2 - 1 == position / radius, y up */
+    float2 uv = float2(fragCoord.x - uCenter.x, uCenter.y - fragCoord.y) / uRadiusPx;
+    float radius = length(uv);
+    /* one pixel of anti-aliasing at the rim (the GL version relied on MSAA) */
+    float cover = clamp((1.0 - radius) * uRadiusPx + 0.5, 0.0, 1.0);
+    if (cover <= 0.0) {
+        return half4(0.0);
+    }
+
+    float theta = atan(uv.y, uv.x);
+    if (theta < 0.0) theta += 2.0 * PI;
+
+    float3 decomposed = float3(
+        theta / (2.0 * PI),
+        mod(theta / (2.0 * PI) + 0.5, 1.0) + 1.0,
+        abs(theta / PI - 1.0));
+
+    float fnoise = flow(decomposed, radius * 0.03 - uAnimation * 0.2) - 0.5;
+    theta += fnoise * mix(0.08, 0.25, uOutputVolume);
+
+    float4 color = float4(1.0, 1.0, 1.0, 1.0);
+
+    for (int i = 0; i < 7; i++) {
+        float fi = float(i);
+        float center = fi * 0.5 * PI + 0.5 * sin(uTime / 20.0 + offsetAt(i));
+        float n = perlin(float2(mod(center + uTime * 0.05, 1.0), 0.5));
+        float a = 0.5 + n * 0.3;
+        float b = n * mix(3.5, 2.5, uInputVolume);
+        bool reverseGradient = mod(fi, 2.0) > 0.5;
+        float distTheta = min(abs(theta - center), min(abs(theta + 2.0 * PI - center), abs(theta - 2.0 * PI - center)));
+        float4 oval = drawOval(float2(distTheta, radius), float2(0.0, 0.0), a, b, reverseGradient, 0.6);
+        if (oval.a >= 0.0) {
+            color.rgb = mix(color.rgb, oval.rgb, oval.a);
+            color.a = max(color.a, oval.a);
+        }
+    }
+
+    float ringRadius1 = sharpRing(decomposed, uTime * 0.1);
+    float ringRadius2 = smoothRing(decomposed, uTime * 0.1);
+    float inputRadius1 = radius + uInputVolume * 0.2;
+    float inputRadius2 = radius + uInputVolume * 0.15;
+    float opacity1 = mix(0.2, 0.6, uInputVolume);
+    float opacity2 = mix(0.15, 0.45, uInputVolume);
+    float ringAlpha1 = (inputRadius2 >= ringRadius1) ? opacity1 : 0.0;
+    float ringAlpha2 = smoothstep(ringRadius2 - 0.05, ringRadius2 + 0.05, inputRadius1) * opacity2;
+    float totalRingAlpha = max(ringAlpha1, ringAlpha2);
+
+    float3 ringColor = float3(1.0);
+    color.rgb = float3(1.0) - (float3(1.0) - color.rgb) * (float3(1.0) - ringColor * totalRingAlpha);
+
+    float luminance = mix(color.r, 1.0 - color.r, uInverted);
+    color.rgb = colorRamp(luminance, float3(0.0), uColor1, uColor2, float3(1.0));
+
+    float alpha = color.a * uOpacity * cover;
+    return half4(half3(color.rgb * alpha), half(alpha));
+}
+"""

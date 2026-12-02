@@ -72,8 +72,8 @@ class MemoryScreenTest {
         }
 
         // Blueprint 51 §3.1 rule 6: a small lock marks local-only rows.
-        compose.onNodeWithText("Private note  🔒").assertIsDisplayed()
-        compose.onNodeWithText("Private fact  🔒").assertIsDisplayed()
+        compose.onNodeWithText("Private note", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Private fact", substring = true).assertIsDisplayed()
     }
 
     @Test

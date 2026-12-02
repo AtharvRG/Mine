@@ -124,13 +124,10 @@ class ContextSensingManager(
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .build()
 
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    processWifiState(cm, network)
-                }
-
+            // FLAG_INCLUDE_LOCATION_INFO: without it Android 12+ hands us "<unknown ssid>" forever.
+            val callback = object : ConnectivityManager.NetworkCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    processWifiState(cm, network)
+                    processWifiState(capabilities)
                 }
 
                 override fun onLost(network: Network) {
@@ -138,18 +135,25 @@ class ContextSensingManager(
                         val storage = storageProvider()
                         val knownPlaces = storage?.getPlaceSignals() ?: emptyList()
                         val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                        val scannedBssids = try {
-                            wm?.scanResults?.mapNotNull { cleanBssid(it.BSSID) } ?: emptyList()
-                        } catch (_: SecurityException) {
-                            emptyList()
-                        } catch (_: Throwable) {
+                        val scannedBssids = if (WifiReader.hasPermission(context)) {
+                            try {
+                                wm?.scanResults?.mapNotNull { com.anchor.core.sensing.WifiNetworks.normBssid(it.BSSID) } ?: emptyList()
+                            } catch (_: SecurityException) {
+                                emptyList()
+                            } catch (_: Throwable) {
+                                emptyList()
+                            }
+                        } else {
                             emptyList()
                         }
                         val now = System.currentTimeMillis()
+                        lastReading = WifiReader.Reading.NotOnWifi
                         val triggers = contextEngine.onWifiSignal(
                             ssid = null,
                             bssids = scannedBssids,
-                            knownPlaces = knownPlaces
+                            knownPlaces = knownPlaces,
+                            tsUtc = now,
+                            connected = false,
                         )
                         handleTriggers(triggers, now)
                     }
@@ -174,66 +178,40 @@ class ContextSensingManager(
         }
     }
 
-    private fun processWifiState(cm: ConnectivityManager, network: Network) {
+    /** Last network seen by the live callback; the Places screen shows it. */
+    @Volatile
+    var lastReading: WifiReader.Reading? = null
+        private set
+
+    private fun processWifiState(capabilities: NetworkCapabilities) {
         scope.launch {
             try {
-                var ssid: String? = null
-                var bssid: String? = null
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val capabilities = cm.getNetworkCapabilities(network)
-                    val wifiInfo = capabilities?.transportInfo as? WifiInfo
-                    if (wifiInfo != null) {
-                        ssid = cleanSsid(wifiInfo.ssid)
-                        bssid = cleanBssid(wifiInfo.bssid)
-                    }
-                }
-
-                if (ssid.isNullOrBlank()) {
-                    val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                    val info = wm?.connectionInfo
-                    if (info != null) {
-                        ssid = cleanSsid(info.ssid)
-                        bssid = cleanBssid(info.bssid)
-                    }
-                }
-
-                val storage = storageProvider()
-                val knownPlaces = storage?.getPlaceSignals() ?: emptyList()
-                val bssids = if (!bssid.isNullOrBlank()) listOf(bssid) else emptyList()
-
-                // If Wi-Fi is available/connected but SSID and BSSID were redacted (<unknown ssid>/02:00:00:00:00:00),
-                // do not call onWifiSignal with null which would falsely mark the device as PlaceAxis.Away.
-                if (ssid.isNullOrBlank() && bssids.isEmpty()) {
-                    Log.d(TAG, "Wi-Fi is connected but SSID/BSSID are redacted; retaining place state")
+                val reading = WifiReader.fromInfo(capabilities.transportInfo as? WifiInfo)
+                if (reading == null) {
+                    // Name and address hidden (Location off or permission missing): keep the
+                    // current place instead of calling it "away".
+                    Log.d(TAG, "Wi-Fi connected but its name is hidden; retaining place state")
                     return@launch
                 }
-
-                val now = System.currentTimeMillis()
-                val triggers = contextEngine.onWifiSignal(
-                    ssid = ssid,
-                    bssids = bssids,
-                    knownPlaces = knownPlaces
-                )
-                handleTriggers(triggers, now)
+                lastReading = reading
+                feed(reading)
             } catch (e: Throwable) {
                 Log.w(TAG, "Error processing Wi-Fi state: ${e.message}")
             }
         }
     }
 
-    private fun cleanSsid(rawSsid: String?): String? {
-        if (rawSsid.isNullOrBlank()) return null
-        val cleaned = rawSsid.removeSurrounding("\"").trim()
-        if (cleaned.equals("<unknown ssid>", ignoreCase = true) || cleaned.isEmpty()) return null
-        return cleaned
-    }
-
-    private fun cleanBssid(rawBssid: String?): String? {
-        if (rawBssid.isNullOrBlank()) return null
-        val cleaned = rawBssid.trim().lowercase(java.util.Locale.US)
-        if (cleaned == "02:00:00:00:00:00" || cleaned == "00:00:00:00:00:00") return null
-        return rawBssid.trim()
+    private suspend fun feed(reading: WifiReader.Reading.Connected) {
+        val storage = storageProvider() ?: return
+        val now = System.currentTimeMillis()
+        val triggers = contextEngine.onWifiSignal(
+            ssid = reading.ssid,
+            bssids = listOfNotNull(reading.bssid),
+            knownPlaces = storage.getPlaceSignals(),
+            tsUtc = now,
+            connected = true,
+        )
+        handleTriggers(triggers, now)
     }
 
     private fun registerMotionObserver() {
@@ -353,7 +331,7 @@ class ContextSensingManager(
                             "You just left home.\n\n$errandChecklists"
                         }
 
-                        com.anchor.mine.notifications.ProactiveMessages.post(context, storage, finalMessage, source = "place")
+                        com.anchor.mine.notifications.ProactiveMessages.post(context, storage, finalMessage, source = "place", sub = com.anchor.core.ui.MessageOrigin.SUB_LEFT_HOME)
 
                         // Cancel fallback wakeups and clear context trigger so it doesn't fire again
                         val scheduler = AndroidAlarmScheduler(context)
@@ -392,7 +370,7 @@ class ContextSensingManager(
                             walk.message
                         }
 
-                        com.anchor.mine.notifications.ProactiveMessages.post(context, storage, finalMessage, source = "place")
+                        com.anchor.mine.notifications.ProactiveMessages.post(context, storage, finalMessage, source = "place", sub = com.anchor.core.ui.MessageOrigin.SUB_WALK_START)
                     } catch (e: Throwable) {
                         Log.w(TAG, "Error handling CONTEXT_WALKING_STARTED trigger: ${e.message}")
                     }
@@ -407,8 +385,8 @@ class ContextSensingManager(
                                 scheduler.cancelAgentWakeup(w.id)
                                 storage.markAgentWakeupState(w.id, "cancelled")
                             }
-                            val welcomeMsg = "Welcome back home! Hope your walk was refreshing."
-                            com.anchor.mine.notifications.ProactiveMessages.post(context, storage, welcomeMsg, source = "place")
+                            val welcomeMsg = "Welcome back home. Hope the walk was good."
+                            com.anchor.mine.notifications.ProactiveMessages.post(context, storage, welcomeMsg, source = "place", sub = com.anchor.core.ui.MessageOrigin.SUB_WELCOME_HOME)
                         }
                     } catch (e: Throwable) {
                         Log.w(TAG, "Error handling CONTEXT_HOME_AGAIN trigger: ${e.message}")
@@ -419,33 +397,77 @@ class ContextSensingManager(
         }
     }
 
-    fun enrollCurrentWifiAsHome(): Boolean {
-        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return false
-        val info = wm.connectionInfo ?: return false
-        val ssid = cleanSsid(info.ssid)
-        val bssid = cleanBssid(info.bssid)
-        if (ssid.isNullOrBlank() && bssid.isNullOrBlank()) return false
-        val scannedBssids = try {
-            wm.scanResults?.mapNotNull { cleanBssid(it.BSSID) } ?: emptyList()
-        } catch (_: Throwable) { emptyList() }
-        val allBssids = (listOfNotNull(bssid) + scannedBssids).distinct()
+    // ------------------------------------------------------------------ places (Settings → Places)
+
+    /** A fresh look at the current network, for the Places screen. */
+    suspend fun readWifi(): WifiReader.Reading = WifiReader.read(context).also { lastReading = it }
+
+    /**
+     * Saves the network the phone is on to the place tagged [kind] (home, work, college, gym,
+     * family, or a custom tag) and named [label]. A network belongs to one place only, so it is
+     * moved if it was saved elsewhere. Returns null on success, or what to tell the user.
+     */
+    suspend fun addCurrentWifi(kind: String, label: String): String? {
+        val reading = readWifi()
+        val net = reading as? WifiReader.Reading.Connected ?: return WifiReader.problem(reading)
+        val storage = storageProvider() ?: return "Mine is still starting up. Try again in a moment."
         val now = System.currentTimeMillis()
-        val place = com.anchor.core.sensing.Place(
-            id = "place_home",
-            kind = "home",
-            label = "Home",
-            updatedAt = now
-        )
-        val bssidsJson = allBssids.joinToString(prefix = "[", postfix = "]", separator = ",") { "\"$it\"" }
-        val wifiJson = """{"ssid":"${ssid ?: ""}","bssids":$bssidsJson}"""
-        val signal = com.anchor.core.sensing.PlaceSignal(
-            placeId = "place_home",
-            wifiJson = wifiJson
-        )
-        scope.launch {
-            storageProvider()?.savePlace(place, signal)
+        val k = kind.trim().lowercase(Locale.ROOT).ifBlank { "custom" }
+        val name = label.trim().take(40).ifBlank { com.anchor.core.sensing.WifiNetworks.tagLabel(k) }
+        val network = com.anchor.core.sensing.WifiNetworks.Network(net.ssid, net.bssid)
+
+        val existing = storage.getPlaceSignals()
+        // Move, don't duplicate: take it off any other place first.
+        for ((p, sig) in existing) {
+            val saved = com.anchor.core.sensing.WifiNetworks.parse(sig.wifiJson)
+            if (com.anchor.core.sensing.WifiNetworks.matches(saved, net.ssid, net.bssid)) {
+                storage.savePlace(p.copy(updatedAt = now), sig.copy(wifiJson = com.anchor.core.sensing.WifiNetworks.remove(sig.wifiJson, network)))
+            }
         }
-        return true
+        val fresh = storage.getPlaceSignals()
+        val target = fresh.firstOrNull { (p, _) ->
+            if (k in com.anchor.core.sensing.WifiNetworks.TAGS) p.kind == k else p.label.equals(name, ignoreCase = true)
+        }
+        val placeless = storage.getPlaces().firstOrNull { p ->
+            target == null && (if (k in com.anchor.core.sensing.WifiNetworks.TAGS) p.kind == k else p.label.equals(name, ignoreCase = true))
+        }
+        val place = target?.first ?: placeless ?: com.anchor.core.sensing.Place(
+            id = if (k in com.anchor.core.sensing.WifiNetworks.TAGS) "place_$k" else "place_c_${UUID.randomUUID().toString().take(8)}",
+            kind = k,
+            label = name,
+            updatedAt = now,
+        )
+        val signal = (target?.second ?: com.anchor.core.sensing.PlaceSignal(place.id))
+        storage.savePlace(
+            place.copy(label = name, updatedAt = now, deletedAt = null),
+            signal.copy(placeId = place.id, wifiJson = com.anchor.core.sensing.WifiNetworks.add(signal.wifiJson, network)),
+        )
+        feed(net)
+        return null
+    }
+
+    suspend fun removeWifi(placeId: String, ssid: String?, bssid: String?) {
+        val storage = storageProvider() ?: return
+        val (p, sig) = storage.getPlaceSignals().firstOrNull { it.first.id == placeId } ?: return
+        storage.savePlace(p.copy(updatedAt = System.currentTimeMillis()),
+            sig.copy(wifiJson = com.anchor.core.sensing.WifiNetworks.remove(sig.wifiJson, com.anchor.core.sensing.WifiNetworks.Network(ssid, bssid))))
+    }
+
+    suspend fun renamePlace(placeId: String, label: String) {
+        val storage = storageProvider() ?: return
+        val name = label.trim().take(40).ifBlank { return }
+        val pair = storage.getPlaceSignals().firstOrNull { it.first.id == placeId }
+        if (pair != null) storage.savePlace(pair.first.copy(label = name, updatedAt = System.currentTimeMillis()), pair.second)
+        else storage.getPlaces().firstOrNull { it.id == placeId }?.let { storage.savePlace(it.copy(label = name, updatedAt = System.currentTimeMillis()), null) }
+    }
+
+    suspend fun deletePlace(placeId: String) {
+        val storage = storageProvider() ?: return
+        val now = System.currentTimeMillis()
+        storage.getPlaceSignals().firstOrNull { it.first.id == placeId }?.let { (p, sig) ->
+            storage.savePlace(p.copy(updatedAt = now), sig.copy(wifiJson = com.anchor.core.sensing.WifiNetworks.serialize(emptyList())))
+        }
+        storage.deletePlace(placeId, now)
     }
 
     companion object {

@@ -288,7 +288,7 @@ private fun TopicNoteCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (note.pinned) {
-                        Text("📌 ", style = MaterialTheme.typography.titleMedium)
+                        Text("Pinned \u00B7 ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
                     Text(
                         text = note.topic,

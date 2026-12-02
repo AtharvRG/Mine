@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -214,7 +215,18 @@ fun S26Settings() {
             NavRow("Backup & restore", if (e.autoBackupEnabled) "Weekly backups on" else "Manual") { dispatch(MineAction.Navigate(ScreenId.S28)) }
             NavRow("Privacy & security", if (e.appLockEnabled) "App lock on" else "App lock off") { dispatch(MineAction.Navigate(ScreenId.S38)) }
             NavRow("Insights", "Your week at a glance", divider = !devMode) { dispatch(MineAction.Navigate(ScreenId.S40)) }
-            if (devMode) NavRow("Diagnostics", "Engine state and self-tests", divider = false) { dispatch(MineAction.Navigate(ScreenId.S30)) }
+            if (devMode) NavRow("Diagnostics", "Engine state and self-tests") { dispatch(MineAction.Navigate(ScreenId.S30)) }
+            if (devMode) NavRow("Developer tools", "AI calls, logs, graph, database", divider = false) { dispatch(MineAction.Navigate(ScreenId.S48)) }
+        }
+        val upd by com.anchor.mine.update.UpdateManager.state.collectAsState()
+        val unseen = e.profile.prefs["ui.changelog_unseen"] == "1"
+        Section("About") {
+            NavRow(
+                "Updates & what's new",
+                upd.available?.let { "Mine ${it.versionName} is ready" } ?: "Mine ${com.anchor.mine.update.UpdateManager.currentName}",
+                badge = if (upd.available != null) "1" else if (unseen) "new" else null,
+                divider = false,
+            ) { dispatch(MineAction.Navigate(ScreenId.S46)) }
         }
         Section(footer = "Mine keeps everything in an encrypted database on this phone. Only what you send in chat reaches your AI provider, minus anything marked “on this phone only”.") {
             SwitchRow("Developer mode", "Shows diagnostics", devMode, divider = false) { dispatch(MineAction.ToggleSetting(SettingKey.devMode)) }
@@ -299,6 +311,10 @@ fun ProviderForm(onSaved: (() -> Unit)? = null) {
         FieldRow("Address", endpoint, { endpoint = it }, "https://…/v1/chat/completions", keyboard = KeyboardType.Uri)
         FieldRow("Model", model, { model = it }, "gpt-4o-mini")
         FieldRow("API key", key, { key = it }, if (nim) "nvapi-…" else "sk-…", secret = true, divider = false)
+    }
+    // Saved straight away per model; it takes effect once the model itself is saved.
+    if (com.anchor.core.provider.ReasoningControl.styleFor(model) != com.anchor.core.provider.ReasoningControl.Style.NONE) {
+        Section { ReasoningPicker(model.trim()) }
     }
     if (nim || showPool || extraKeys.isNotEmpty()) {
         KeyPoolEditor(
@@ -412,7 +428,8 @@ fun S27Reliability() {
         }
         Section("Test", "A test alarm rings in 5 seconds. Lock your phone to see it wake up.") {
             ValueRow("Last test", e.selfTestStatus.ifBlank { "Never" })
-            ActionRow("Ring a test alarm", Lucide.AlarmClock, divider = false) { dispatch(MineAction.Engine(UiAction.RunSelfTest)) }
+            ActionRow("Ring a test alarm", Lucide.AlarmClock) { dispatch(MineAction.Engine(UiAction.RunSelfTest)) }
+            ActionRow("Send a gentle test", Lucide.Bell, divider = false) { dispatch(MineAction.Engine(UiAction.RunGentleSelfTest)) }
         }
         if (e.missedReminders.isNotEmpty()) {
             Section("Missed while your phone was off") {
@@ -620,17 +637,96 @@ fun S31S40SystemScreen(screenId: ScreenId) {
 
 /* =================================== S34 Places =================================== */
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun S34Places() {
     val dispatch = mineDispatch()
     val on = mineSelect { it.contextSensing5GGuard }
     val label = mineSelect { it.platform.contextLabel }
+    val places = mineSelect { it.platform.places }
+    val wifiNow = mineSelect { it.platform.wifiNow }
+    val wifiProblem = mineSelect { it.platform.wifiProblem }
+    val locationGranted = mineSelect { it.platform.locationGranted }
+    val ownerId = mineSelect { it.platform.wifiNowPlaceId }
     val errands = mineSelect { s -> s.items.filter { it.triggerType == com.mine.companion.store.TriggerType.leave_home && it.status != ItemStatus.done } }
-    SettingsPage("Places", "Reminders that fire when you leave home, and a gentle walk companion.") {
-        Section(footer = "Mine uses your Wi-Fi network and motion, never GPS history. Nothing about where you go is sent anywhere.") {
-            SwitchRow("Place sensing", label ?: if (on) "Learning where home is" else "Off", on, divider = on) { dispatch(MineAction.ToggleSetting(SettingKey.contextSensing5GGuard)) }
-            if (on) ActionRow("Use this Wi-Fi as Home", Lucide.Wifi, divider = false) { dispatch(MineAction.Engine(UiAction.SetCurrentWifiAsHome)) }
+    var customOpen by rememberSaveable { mutableStateOf(false) }
+    var customName by rememberSaveable { mutableStateOf("") }
+    var renaming by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameText by rememberSaveable { mutableStateOf("") }
+    val owner = places.firstOrNull { it.id == ownerId }
+
+    // Re-read the network whenever the page is shown, so it never shows a stale "not on Wi-Fi".
+    LaunchedEffect(Unit) { dispatch(MineAction.RefreshPlaces) }
+
+    SettingsPage("Places", "Tag the Wi-Fi networks you use, so reminders can fire when you leave home or arrive at work.") {
+        Section(footer = "Mine uses Wi-Fi names and motion, never GPS history. Nothing about where you go leaves this phone.") {
+            SwitchRow("Place sensing", label ?: if (on) "Learning your places" else "Off", on, divider = false) { dispatch(MineAction.ToggleSetting(SettingKey.contextSensing5GGuard)) }
         }
+
+        if (wifiProblem != null) {
+            StatusCard(
+                title = if (!locationGranted) "Mine can't see Wi-Fi names yet" else "Can't read this Wi-Fi",
+                body = wifiProblem,
+                tone = Tone.Warn,
+                glyph = Lucide.Wifi,
+                action = if (!locationGranted) "Allow" else "Check again",
+                onAction = {
+                    if (!locationGranted) dispatch(MineAction.RequestPermission(android.Manifest.permission.ACCESS_FINE_LOCATION))
+                    else dispatch(MineAction.RefreshPlaces)
+                },
+            )
+        }
+
+        Section("This Wi-Fi", footer = if (wifiNow != null) "Tap a tag to save this network to it. A network belongs to one place; saving it again moves it." else null) {
+            ValueRow("Connected to", wifiNow ?: "—", detail = owner?.let { "Saved as ${it.label}" }, divider = wifiNow != null,
+                onClick = { dispatch(MineAction.RefreshPlaces) })
+            if (wifiNow != null) {
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    com.anchor.core.sensing.WifiNetworks.TAGS.forEach { tag ->
+                        val chosen = owner?.kind == tag
+                        PlaceTagChip(com.anchor.core.sensing.WifiNetworks.tagLabel(tag), chosen) {
+                            if (!chosen) dispatch(MineAction.AddCurrentWifi(tag, com.anchor.core.sensing.WifiNetworks.tagLabel(tag)))
+                        }
+                    }
+                    PlaceTagChip("Custom…", customOpen) { customOpen = !customOpen }
+                }
+                if (customOpen) {
+                    FieldRow("Name this place", customName, { customName = it.take(40) }, placeholder = "Library, Studio, Grandma's", divider = true)
+                    ActionRow("Save as “${customName.trim().ifBlank { "…" }}”", Lucide.Plus, enabled = customName.isNotBlank(), divider = false) {
+                        dispatch(MineAction.AddCurrentWifi(customName.trim().lowercase(), customName.trim()))
+                        customOpen = false
+                        customName = ""
+                    }
+                }
+            }
+        }
+
+        places.forEach { place ->
+            Section(place.label.uppercase(), footer = if (place.networks.isEmpty()) "No networks yet. Connect to its Wi-Fi and tap its tag above." else null) {
+                place.networks.forEach { n ->
+                    GroupRow(n.display, detail = if (place.id == ownerId && n.display == wifiNow) "Connected now" else null, divider = true,
+                        trailing = {
+                            Pressable(onClick = { dispatch(MineAction.RemovePlaceWifi(place.id, n.ssid, n.bssid)) }, feel = MineMotion.Press.Icon,
+                                label = "Remove ${n.display}", modifier = Modifier.size(36.dp)) { LIcon(Lucide.X, 16.dp, Mine.Ink3) }
+                        })
+                }
+                if (renaming == place.id) {
+                    FieldRow("New name", renameText, { renameText = it.take(40) }, placeholder = place.label, divider = true)
+                    ActionRow("Save name", Lucide.Check, enabled = renameText.isNotBlank(), divider = true) {
+                        dispatch(MineAction.RenamePlace(place.id, renameText))
+                        renaming = null
+                    }
+                } else {
+                    ActionRow("Rename", divider = true) { renaming = place.id; renameText = place.label }
+                }
+                ActionRow("Remove place", Lucide.Trash2, tint = Mine.Urgent, divider = false) { dispatch(MineAction.DeletePlace(place.id)) }
+            }
+        }
+
         Section("When I leave home") {
             if (errands.isEmpty()) {
                 GroupRow("Nothing waiting", detail = "Say “remind me to buy milk when I leave”.", divider = false)
@@ -638,6 +734,24 @@ fun S34Places() {
                 GroupRow(it.title, detail = it.fallbackTime?.let { t -> "Or at $t if you don't leave" } ?: "Fires as you leave", divider = i < errands.lastIndex,
                     onClick = { dispatch(MineAction.OpenModal(ModalId.M04, itemId = it.id)) })
             }
+        }
+    }
+}
+
+@Composable
+private fun PlaceTagChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Pressable(
+        onClick = onClick,
+        feel = MineMotion.Press.Chip,
+        label = text,
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .background(if (selected) Mine.Accent else Mine.Surface2, CircleShape)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (selected) LIcon(Lucide.Check, 13.dp, Mine.OnAccent, strokeWidth = 2.5f)
+            Txt(text, MineType.Footnote.w(600), if (selected) Mine.OnAccent else Mine.Ink1)
         }
     }
 }
@@ -668,9 +782,25 @@ fun S35Voice() {
         Section("Replies", "When on, Mine reads its answers aloud after you type, too.") {
             SwitchRow("Read replies aloud", null, voiceReplies, divider = false) { dispatch(MineAction.ToggleSetting(SettingKey.voiceRepliesEnabled)) }
         }
-        Section("Engines", footer = if (!p.offlineSttInstalled) "For fully offline, private voice, download the speech models in Settings → Models." else null) {
+        val woofActive = mineSelect { it.engine.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS] } == com.anchor.mine.voice.woof.WoofTts.ID &&
+            mineSelect { it.platform.models[com.anchor.mine.voice.woof.WoofTts.ID]?.state } == "ready"
+        val woofVoice = mineSelect { it.engine.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_WOOF_VOICE] }?.ifBlank { null } ?: "juno"
+        val engineFooter = when {
+            // Woof's licence asks for this credit wherever its voice is used.
+            woofActive -> "Voice by Underdog Woof (underdog.ai). Free for personal, non-commercial use."
+            !p.offlineSttInstalled -> "For fully offline, private voice, download the speech models in Settings → Models."
+            else -> null
+        }
+        Section("Engines", footer = engineFooter) {
             ValueRow("Speech to text", stt)
-            ValueRow("Text to speech", if (p.offlineTtsInstalled) "On-device voice" else "Android voice")
+            ValueRow(
+                "Text to speech",
+                when {
+                    woofActive -> "Underdog Woof · " + (com.anchor.mine.voice.woof.WoofTts.VOICES.firstOrNull { it.first == woofVoice }?.second ?: "Juno")
+                    p.offlineTtsInstalled -> "On-device voice"
+                    else -> "Android voice"
+                },
+            )
             NavRow("Models", "Download voices and speech models", divider = false) { dispatch(MineAction.Navigate(ScreenId.S44)) }
         }
     }
@@ -696,6 +826,22 @@ fun S36Listening() {
         AmbientState.Off -> "Off"
     }
     SettingsPage("Listening", "Mine can quietly notice commitments in conversation — and read your notifications to you while it does.") {
+        if (!paused && !e.voiceprintEnrolled) {
+            StatusCard(
+                "Mine can't tell your voice apart yet",
+                "Until it learns your voice, it may treat other people (or the TV) as you. It takes about a minute.",
+                Tone.Warn, Lucide.Mic, "Teach my voice", { dispatch(MineAction.Navigate(ScreenId.S42)) },
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+        if (!paused && !p.batteryUnrestricted) {
+            StatusCard(
+                "Keep listening when the screen is off",
+                "Android's battery saver can stop Mine in the background. Allow Mine to run unrestricted.",
+                Tone.Neutral, Lucide.Zap, "Allow", { dispatch(MineAction.RequestBatteryExemption) },
+            )
+            Spacer(Modifier.height(10.dp))
+        }
         Section(footer = "Audio is processed on this phone and discarded. Only the commitments you approve are kept.") {
             SwitchRow("Ambient listening", ambientDetail, !paused, divider = !paused) { dispatch(MineAction.ToggleSetting(SettingKey.ambientListeningPaused)) }
             if (!paused) {
@@ -706,6 +852,9 @@ fun S36Listening() {
             }
         }
 
+        Section {
+            NavRow("Check that listening works", "What happened to each thing it heard", divider = false) { dispatch(MineAction.Navigate(ScreenId.S47)) }
+        }
         SpeechToTextSection()
 
         SectionHeader("Read notifications aloud")
@@ -713,16 +862,25 @@ fun S36Listening() {
             StatusCard("Allow notification access", "Android asks once. Mine only reads notifications while listening is on.", Tone.Warn, Lucide.Bell, "Open settings",
                 { dispatch(MineAction.OpenNotificationAccess) })
             Spacer(Modifier.height(10.dp))
-        } else if (s.enabled && paused) {
-            StatusCard("Waiting for listening", "Notifications are read only while ambient listening is on.", Tone.Neutral, Lucide.Info, "Turn listening on",
+        } else if (s.enabled && paused && !s.independent) {
+            StatusCard("Waiting for listening", "Notifications are read only while ambient listening is on. Or turn on “Without listening” below.", Tone.Neutral, Lucide.Info, "Turn listening on",
                 { dispatch(MineAction.SetAmbientListening(true)) })
+            Spacer(Modifier.height(10.dp))
+        } else if (s.enabled && s.independent && s.allowedPackages.isEmpty()) {
+            StatusCard("Pick the apps to read", "Nothing is read until you choose apps. Start with the ones people message you on.", Tone.Warn, Lucide.Bell, "Choose apps",
+                { dispatch(MineAction.Navigate(ScreenId.S43)) })
             Spacer(Modifier.height(10.dp))
         }
         GroupedSurface {
-            SwitchRow("Read notifications", if (s.enabled) "While Mine is listening" else "Off", s.enabled, divider = s.enabled) {
+            SwitchRow("Read notifications", when { !s.enabled -> "Off"; s.independent -> "Always, from apps you chose"; else -> "While Mine is listening" }, s.enabled, divider = s.enabled) {
                 dispatch(MineAction.SetNotificationReading(s.copy(enabled = it)))
             }
             if (s.enabled) {
+                SwitchRow(
+                    "Without listening",
+                    "Reads the apps you tick into your Inbox, even with the mic off. Spoken aloud only while listening.",
+                    s.independent,
+                ) { dispatch(MineAction.SetNotificationReading(s.copy(independent = it))) }
                 NavRow("What Mine can read", "Choose app by app", divider = true) { dispatch(MineAction.Navigate(ScreenId.S43)) }
                 ChoiceRow("How much to say", ContentLevel.entries.toList(), s.contentLevel, {
                     when (it) { ContentLevel.FULL -> "Everything"; ContentLevel.SENDER_ONLY -> "Who it's from"; ContentLevel.APP_ONLY -> "Just the app" }
@@ -745,7 +903,7 @@ fun S36Listening() {
             }
         }
         if (s.enabled) {
-            SectionFooter("Codes, card and phone numbers are never read out. Mine never reads its own notifications, calls, alarms or media controls, and holds back during calls and voice chats.")
+            SectionFooter("Codes, card and phone numbers are never read out or saved. Suggestions only come from messages that look like real people: links, promos, “verify your account” and money requests are skipped, and anything kept waits in your Inbox for a yes. Mine never reads its own notifications, calls, alarms or media controls, and holds back during calls and voice chats.")
             val apps = (p.recentApps.keys + s.allowedPackages + s.blockedPackages).distinct().sortedBy { (p.recentApps[it] ?: it).lowercase() }
             if (apps.isNotEmpty()) {
                 SectionHeader("Apps")
@@ -919,7 +1077,8 @@ fun S37Heard() {
                     val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(h.postedAt))
                     GroupRow(
                         title = listOfNotNull(h.appLabel, h.from).joinToString(" · "),
-                        detail = "$time · " + if (h.spoken) h.preview else "${h.holdReason?.label ?: "Not read"} · ${h.preview}",
+                        detail = "$time · " + (if (h.spoken) h.preview else "${h.holdReason?.label ?: "Not read"} · ${h.preview}") +
+                            (h.distrustReasons.takeIf { it.isNotEmpty() }?.let { "\nNot suggested: ${it.joinToString(", ")}" } ?: ""),
                         divider = i < minOf(heard.size, 40) - 1,
                         trailing = {
                             val sug = h.suggestion
@@ -983,16 +1142,33 @@ fun S39OnDevice() {
     var ep by rememberSaveable(e.fallbackEndpoint) { mutableStateOf(e.fallbackEndpoint) }
     var key by rememberSaveable(e.fallbackKey) { mutableStateOf(e.fallbackKey) }
     var model by rememberSaveable(e.fallbackModel) { mutableStateOf(e.fallbackModel) }
+    val models = mineSelect { it.platform.models }
+    val chosen = e.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_LLM]
+        ?.let { com.anchor.core.voice.ModelCatalog.byId(it) }?.takeIf { models[it.id]?.state == "ready" }
+        ?: com.anchor.core.voice.ModelCatalog.ALL.firstOrNull { it.kind == com.anchor.core.voice.ModelAssetKind.LLM && models[it.id]?.state == "ready" }
     SettingsPage("Backups for your AI", "So Mine still answers when your main provider can't.") {
-        Section(footer = "Runs a small model on this phone when you're offline or your providers fail. Slower and simpler, but private.") {
-            SwitchRow("On-device model", if (e.onDeviceFallbackEnabled) "On" else "Off", e.onDeviceFallbackEnabled, divider = false) {
+        Section(footer = "Runs a small model on this phone when you're offline or your providers fail. Slower and simpler, but private: nothing leaves the phone. Nothing is downloaded until you pick a model below.") {
+            SwitchRow(
+                "On-device model",
+                when {
+                    !e.onDeviceFallbackEnabled -> "Off"
+                    chosen != null -> "On · ${chosen.name}"
+                    else -> "On · simple built-in replies until you download a model"
+                },
+                e.onDeviceFallbackEnabled,
+                divider = false,
+            ) {
                 dispatch(MineAction.Engine(UiAction.SetOnDeviceFallback(it)))
             }
         }
+        OnDeviceModelSection(backupOn = e.onDeviceFallbackEnabled)
         Section("Second provider") {
             FieldRow("Address", ep, { ep = it }, "https://…/v1/chat/completions", keyboard = KeyboardType.Uri)
             FieldRow("Model", model, { model = it }, "Optional")
             FieldRow("API key", key, { key = it }, "sk-…", secret = true, divider = false)
+        }
+        if (com.anchor.core.provider.ReasoningControl.styleFor(model) != com.anchor.core.provider.ReasoningControl.Style.NONE) {
+            Section { ReasoningPicker(model.trim()) }
         }
         Spacer(Modifier.height(14.dp))
         CapsuleButton("Save second provider", enabled = ep.isNotBlank() && key.isNotBlank()) {
@@ -1173,3 +1349,66 @@ fun ProviderImportPrompt() {
         }
     }
 }
+
+/* =============================== S46 Updates & changelog =============================== */
+
+@Composable
+fun S46Updates() {
+    val dispatch = mineDispatch()
+    val u by com.anchor.mine.update.UpdateManager.state.collectAsState()
+    val unseen = mineSelect { it.engine.profile.prefs["ui.changelog_unseen"] == "1" }
+    LaunchedEffect(Unit) {
+        if (unseen) dispatch(MineAction.Engine(UiAction.SetPref("ui.changelog_unseen", "0")))
+        if (u.history.isEmpty() && !u.checking) dispatch(MineAction.CheckUpdates)
+    }
+    val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    SettingsPage("Updates", "New versions come from Mine's GitHub releases. Each one is checked before it's installed.") {
+        val avail = u.available
+        when {
+            avail != null && u.readyApk != null -> StatusCard(
+                "Mine ${avail.versionName} is ready to install", "Downloaded and verified: right checksum, same signing key as this app.",
+                Tone.Good, Lucide.Download, if (u.installing) "Installing…" else "Install", { dispatch(MineAction.InstallUpdate) },
+            )
+            avail != null && u.downloading -> StatusCard(
+                "Downloading Mine ${avail.versionName}", "${(u.progress * 100).toInt()}% of ${mbLabel(avail.apkBytes)}", Tone.Neutral, Lucide.Download,
+            )
+            avail != null -> StatusCard(
+                "Mine ${avail.versionName} is available", "${mbLabel(avail.apkBytes)}. You're on ${com.anchor.mine.update.UpdateManager.currentName}.",
+                Tone.Good, Lucide.Download, "Download", { dispatch(MineAction.DownloadUpdate) },
+            )
+            u.error != null -> StatusCard("Couldn't check", u.error, Tone.Warn, Lucide.TriangleAlert, "Try again", { dispatch(MineAction.CheckUpdates) })
+        }
+        Section {
+            ValueRow("This version", "${com.anchor.mine.update.UpdateManager.currentName} (${com.anchor.mine.update.UpdateManager.currentCode})")
+            ValueRow("Last checked", if (u.lastChecked > 0) fmt.format(Date(u.lastChecked)) else "Not yet")
+            ActionRow("Check now", Lucide.RefreshCw, busy = u.checking, divider = avail != null) { dispatch(MineAction.CheckUpdates) }
+            if (avail != null) ActionRow("Skip this version", tint = Mine.Ink2, divider = false) { dispatch(MineAction.SkipUpdate) }
+        }
+        SectionFooter("Mine checks at most once a day when you open it, and never downloads without asking. Android shows its own install prompt.")
+        SectionHeader("What's new")
+        if (u.history.isEmpty()) {
+            GroupedSurface {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Txt("In this version", MineType.Callout.w(600), Mine.Ink1)
+                    com.mine.companion.ui.primitives.MarkdownText(com.anchor.core.ui.WhatsNewCatalog.buildWhatsNewCard(), MineType.Footnote, Mine.Ink2)
+                }
+            }
+        } else u.history.take(10).forEach { r ->
+            Spacer(Modifier.height(10.dp))
+            GroupedSurface {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Txt("Mine ${r.versionName}", MineType.Callout.w(600), Mine.Ink1, Modifier.weight(1f))
+                        if (r.versionCode == com.anchor.mine.update.UpdateManager.currentCode) Txt("Installed", MineType.Caption.w(600), Mine.Settled)
+                        if (r.prerelease) Txt("Preview", MineType.Caption.w(600), Mine.Accent)
+                    }
+                    r.publishedAt?.take(10)?.let { Txt(it, MineType.Caption, Mine.Ink4) }
+                    if (r.notes.isNotBlank()) com.mine.companion.ui.primitives.MarkdownText(r.notes.take(4_000), MineType.Footnote, Mine.Ink2)
+                    else Txt("No notes for this release.", MineType.Footnote, Mine.Ink3)
+                }
+            }
+        }
+    }
+}
+
+private fun mbLabel(bytes: Long): String = if (bytes <= 0) "size unknown" else "%.1f MB".format(bytes / 1_048_576.0)

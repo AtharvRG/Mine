@@ -35,6 +35,7 @@ class EngineMapper(
         val recentlyClosedIds: List<String>,
         val reminders: List<ReminderEntry>,
         val todayMessages: List<ChatMessage>,
+        val todayBridge: List<ChatMessage>,
         val pastDayMessages: Map<String, List<ChatMessage>>,
         val livingNotes: List<LivingNote>,
         val soulFacts: List<SoulFact>,
@@ -49,8 +50,9 @@ class EngineMapper(
         val noteRefsByNode = e.noteReferences.groupBy { it.nodeId }
         val notesById = e.topicNotes.associateBy { it.id }
 
-        val open = e.activeNodes.map { toItem(it, now, is24h, noteRefsByNode[it.id]?.firstOrNull()?.let { r -> r.noteId to r.mode }, notesById.keys) }
-        val closed = e.recentlyClosed.map { rc -> toItem(rc.node, now, is24h, null, notesById.keys) }
+        // People and places live in memory (and the graph), not on the to-do list.
+        val open = e.activeNodes.filter { it.type !in com.anchor.core.models.NodeTypes.CONTEXT_ONLY || it.type == "note" }.map { toItem(it, now, is24h, noteRefsByNode[it.id]?.firstOrNull()?.let { r -> r.noteId to r.mode }, notesById.keys) }
+        val closed = e.recentlyClosed.filter { it.node.type !in com.anchor.core.models.NodeTypes.CONTEXT_ONLY || it.node.type == "note" }.map { rc -> toItem(rc.node, now, is24h, null, notesById.keys) }
         val items = (open + closed.filter { c -> open.none { it.id == c.id } })
 
         return Slices(
@@ -58,6 +60,7 @@ class EngineMapper(
             recentlyClosedIds = e.recentlyClosed.map { it.node.id },
             reminders = reminders(e, now, is24h),
             todayMessages = timeline(e.chatItems, e, now, is24h),
+            todayBridge = bridge(e, now, is24h),
             pastDayMessages = if (selectedPastLabel != null && e.selectedDayKey != null) {
                 mapOf(selectedPastLabel to dayMessages(e, is24h))
             } else emptyMap(),
@@ -206,9 +209,16 @@ class EngineMapper(
     // ---------------------------------------------------------------------------------------
 
     private fun timeline(items: List<EngineChatItem>, e: UiState, now: Long, is24h: Boolean): List<ChatMessage> {
-        val messages = items.filterIsInstance<EngineChatItem.Message>().map { ChatLine(it.id, it.role, it.content, it.tsUtc, it.replyTo, it.kind) }
+        val messages = items.filterIsInstance<EngineChatItem.Message>()
+            // A fresh chat every day: only today's messages (and rows not stored yet, which have no day).
+            // Messages still waiting in the offline queue stay visible until they are answered.
+            .filter { e.todayKey.isBlank() || it.dayKey == null || it.dayKey == e.todayKey || it.id in e.queuedChatIds }
+            .filterNot { it.id in e.editedAwayIds }
+            // Old builds posted a "Welcome to Mine v1.1" card into the chat; it now lives in Settings.
+            .filterNot { it.role == "assistant" && it.content?.contains("Welcome to Mine v1.1") == true }
+            .map { ChatLine(it.id, it.role, it.content, it.tsUtc, it.replyTo, it.kind, it.attrs, it.dayKey) }
         val statusLines = items.filterIsInstance<EngineChatItem.StatusNotice>()
-        return buildThread(messages, e.receipts, e.openProposals, e.queuedChatIds.toSet(), is24h) +
+        return buildThread(messages, e.receipts, e.openProposals, e.queuedChatIds.toSet(), is24h, e.reasoningByMsg) +
             statusLines.map { s ->
                 ChatMessage(
                     id = "status-${s.tsUtc}-${s.text.hashCode()}", sender = Sender.assistant, text = s.text,
@@ -219,12 +229,39 @@ class EngineMapper(
 
     private fun dayMessages(e: UiState, is24h: Boolean): List<ChatMessage> =
         buildThread(
-            e.selectedDayMessages.map { m ->
+            com.anchor.core.ui.ChatEdits.arrange(e.selectedDayMessages, e.editedAwayIds).map { m ->
                 val a = com.anchor.core.ui.MessageAttrs.parse(m.attrs)
-                ChatLine(m.id, m.role, m.content, m.tsUtc, a.replyTo, a.kind)
+                ChatLine(m.id, m.role, m.content, m.tsUtc, a.replyTo, a.kind, a, m.dayKey)
             },
-            e.receipts, emptyList(), emptySet(), is24h,
+            e.receipts, emptyList(), emptySet(), is24h, e.reasoningByMsg,
         )
+
+    /**
+     * When a conversation ran on past the day boundary, the start of the new day shows how the
+     * old one ended: its last few messages, at most [BRIDGE_MESSAGES], as a quiet card. Only when
+     * the gap is short ([BRIDGE_GAP_MS]); after a night's sleep the new day starts empty.
+     */
+    private fun bridge(e: UiState, now: Long, is24h: Boolean): List<ChatMessage> {
+        if (e.todayKey.isBlank()) return emptyList()
+        val conv = e.chatMessages.filter {
+            com.anchor.core.ui.ChatEdits.isConversational(it) && !it.content.isNullOrBlank() && it.id !in e.editedAwayIds
+        }
+        val before = conv.filter { val d = it.dayKey; d != null && d < e.todayKey }
+        val last = before.lastOrNull() ?: return emptyList()
+        val firstToday = conv.firstOrNull { it.dayKey == e.todayKey }
+        val reference = firstToday?.tsUtc ?: now
+        if (last.tsUtc <= 0 || reference - last.tsUtc > BRIDGE_GAP_MS) return emptyList()
+        return before.filter { it.dayKey == last.dayKey }.takeLast(BRIDGE_MESSAGES).map { m ->
+            ChatMessage(
+                id = "bridge-${m.id}",
+                sender = if (m.role == "user") Sender.user else Sender.assistant,
+                text = m.content.orEmpty(),
+                timestamp = timeOnly(m.tsUtc, is24h),
+                tsUtc = m.tsUtc,
+                dayKey = m.dayKey,
+            )
+        }
+    }
 
     private data class ChatLine(
         val id: String,
@@ -233,8 +270,14 @@ class EngineMapper(
         val ts: Long,
         val replyTo: com.anchor.core.ui.ReplyRef? = null,
         val kind: String? = null,
+        val attrs: com.anchor.core.ui.MessageAttrs.Parsed? = null,
+        val dayKey: String? = null,
     ) {
         val quote: ReplyQuote? get() = replyTo?.let { ReplyQuote(it.id, it.preview, it.role != "user", it.dayKey) }
+        val origin: com.anchor.core.ui.MessageOrigin.Origin? get() = attrs?.let {
+            if (role == "user") com.anchor.core.ui.MessageOrigin.forUser(it) else com.anchor.core.ui.MessageOrigin.forAssistant(it)
+        } ?: if (role == "assistant" && kind == com.anchor.core.ui.MessageAttrs.KIND_PROACTIVE) com.anchor.core.ui.MessageOrigin.Origin("Mine reached out", com.anchor.core.ui.MessageOrigin.Icon.SPARKLES) else null
+        val edited: Boolean get() = attrs?.editOf != null
     }
 
     /**
@@ -248,6 +291,7 @@ class EngineMapper(
         proposals: List<Proposal>,
         queued: Set<String>,
         is24h: Boolean,
+        traces: Map<String, com.anchor.core.ui.ThinkingTrace> = emptyMap(),
     ): List<ChatMessage> {
         val byCause = receipts.filter { it.causeMsgId != null }.groupBy { it.causeMsgId!! }
         val out = ArrayList<ChatMessage>(lines.size + 4)
@@ -275,19 +319,26 @@ class EngineMapper(
                     id = l.id, sender = Sender.user, text = l.content ?: "This message is kept on this phone only.",
                     timestamp = timeOnly(l.ts, is24h), tsUtc = l.ts, queued = l.id in queued,
                     replyTo = l.quote,
+                    originTitle = l.origin?.title, originIcon = l.origin?.icon,
+                    edited = l.edited, dayKey = l.dayKey,
                 )
                 pendingCause = l
                 pendingReceipts = byCause[l.id].orEmpty().toMutableList()
             } else {
                 val text = l.content.orEmpty()
+                // Changes made from this reply itself (the ↑ button on Mine's message) ride on it too.
+                val own = byCause[l.id].orEmpty()
                 out += ChatMessage(
                     id = l.id, sender = Sender.assistant, text = text,
                     timestamp = timeOnly(l.ts, is24h), tsUtc = l.ts,
-                    receipts = pendingReceipts.map(::toReceipt).ifEmpty { null },
+                    receipts = (pendingReceipts + own).distinctBy { it.id }.map(::toReceipt).ifEmpty { null },
                     isSystem = l.role == "system",
                     replyTo = l.quote,
                     proactive = l.kind == com.anchor.core.ui.MessageAttrs.KIND_PROACTIVE,
                     isReminder = l.kind == com.anchor.core.ui.MessageAttrs.KIND_REMINDER,
+                    thinking = traces[l.id]?.takeIf { !it.isEmpty },
+                    originTitle = l.origin?.title, originIcon = l.origin?.icon,
+                    dayKey = l.dayKey,
                 )
                 pendingReceipts = mutableListOf()
                 pendingCause = null
@@ -329,6 +380,10 @@ class EngineMapper(
         val m = r.message.lowercase()
         val type = when {
             r.isError -> ReceiptActionType.error
+            m.startsWith("linked") || m.startsWith("unlinked") || m.startsWith("removed link") -> ReceiptActionType.link
+            m.startsWith("new project") || m.startsWith("new goal") || m.startsWith("promise") -> ReceiptActionType.project
+            m.startsWith("logged as done") -> ReceiptActionType.completed
+            m.startsWith("remembered") -> ReceiptActionType.memory
             m.startsWith("resched") || m.startsWith("moved") || "snoozed" in m -> ReceiptActionType.reschedule
             m.startsWith("completed") || m.startsWith("done") -> ReceiptActionType.completed
             m.startsWith("cancel") || m.startsWith("deleted") || m.startsWith("removed") -> ReceiptActionType.removed
@@ -342,6 +397,10 @@ class EngineMapper(
         return DeterministicReceipt(
             id = r.id, text = r.message, timestamp = "", actionType = type,
             undoToken = r.undoToken, isError = r.isError,
+            undone = r.undone.takeIf { it },
+            dependents = r.dependents,
+            detail = r.detail,
+            pending = r.id.startsWith("remember_"),
         )
     }
 
@@ -446,6 +505,19 @@ class EngineMapper(
                 )
             )
         }
+        val devMode = e.profile.prefs["ui.dev_mode"] == "1"
+        for (g in e.graphSuggestions) {
+            add(
+                InboxTriageItem(
+                    id = "g:${g.id}",
+                    kind = InboxKind.graph,
+                    title = g.title,
+                    subtitle = if (devMode) "${g.subtitle} · ${g.kind} %.2f".format(g.score) else g.subtitle,
+                    primaryActionLabel = g.primaryLabel,
+                    secondaryActionLabel = g.secondaryLabel,
+                )
+            )
+        }
         for (n in e.staleItems) {
             add(
                 InboxTriageItem(
@@ -525,4 +597,11 @@ class EngineMapper(
 
     /** "Thu 12 Nov" — the label the day pages and date dial use for a past day. */
     fun pastDayLabel(date: LocalDate): String = date.format(DateTimeFormatter.ofPattern("EEE d MMM", locale))
+
+    private companion object {
+        /** Longest pause across the boundary that still counts as one conversation. */
+        const val BRIDGE_GAP_MS = 75L * 60_000L
+        /** About the last two or three exchanges. */
+        const val BRIDGE_MESSAGES = 6
+    }
 }

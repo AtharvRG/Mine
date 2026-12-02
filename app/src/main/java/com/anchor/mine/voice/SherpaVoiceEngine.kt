@@ -28,6 +28,7 @@ import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.anchor.core.voice.SyntheticAudioFixtures
 import java.io.Closeable
+import kotlinx.coroutines.launch
 
 /**
  * On-device offline voice engine integrating:
@@ -47,6 +48,8 @@ class SherpaVoiceEngine private constructor(
 ) : Closeable {
 
     private var activeAudioTrack: AudioTrack? = null
+    /** The streaming track; stopped (never released) from other threads, released by its owner. */
+    @Volatile private var streamingTrack: AudioTrack? = null
     private val audioLock = Any()
     private val sttLock = Any()
     private val ttsLock = Any()
@@ -94,6 +97,32 @@ class SherpaVoiceEngine private constructor(
             try { stream.release() } catch (_: Throwable) {}
         }
     }
+
+    /**
+     * The neural speaker embedding only: null when the model isn't installed or failed on this
+     * audio. Unlike [extractSpeakerEmbedding] it never substitutes the fallback, whose vectors
+     * can't be compared with a neural voiceprint (see VoiceMatch).
+     */
+    fun extractSpeakerEmbeddingStrict(samples: FloatArray, sampleRate: Int = 16000): FloatArray? = synchronized(speakerLock) {
+        val extractor = speakerExtractor ?: return@synchronized null
+        val stream = try { extractor.createStream() } catch (_: Throwable) { return@synchronized null }
+        return@synchronized try {
+            stream.acceptWaveform(samples, sampleRate)
+            stream.inputFinished()
+            extractor.compute(stream)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { stream.release() } catch (_: Throwable) {}
+        }
+    }
+
+    /** An embedding in the same space as a print tagged [printRef], or null when none can be made. */
+    fun embeddingFor(samples: FloatArray, printRef: String?): FloatArray? =
+        when (com.anchor.core.ambient.VoiceMatch.family(printRef)) {
+            com.anchor.core.ambient.VoiceMatch.Family.NEURAL -> extractSpeakerEmbeddingStrict(samples)
+            else -> if (isSpeakerExtractorAvailable) null else SyntheticAudioFixtures.extractVoiceprintFromAudio(samples)
+        }
 
     private fun requestFocus(): Boolean {
         val am = audioManager ?: return true
@@ -309,10 +338,88 @@ class SherpaVoiceEngine private constructor(
     }
 
     /**
+     * Plays chunks as they arrive on one streaming AudioTrack, so the next sentence is being
+     * synthesized while this one plays (no gap, no wait for the whole reply). Returns true when
+     * everything played, false when [stopped] or [stopPlaying] cut it short.
+     */
+    suspend fun playStream(
+        chunks: kotlinx.coroutines.channels.ReceiveChannel<FloatArray>,
+        sampleRate: Int = ttsSampleRate(),
+        stopped: () -> Boolean,
+    ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        stopPlaying()
+        requestFocus()
+        val minBuf = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
+        val track = try {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                // ~0.4 s of buffer: small enough to start fast, big enough to ride out a slow chunk.
+                .setBufferSizeInBytes(maxOf(minBuf, sampleRate * 4 * 2 / 5))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
+                .build()
+        } catch (_: Throwable) {
+            abandonFocus()
+            return@withContext false
+        }
+        synchronized(audioLock) { streamingTrack = track }
+        var written = 0L
+        var complete = true
+        try {
+            track.play()
+            outer@ for (pcm in chunks) {
+                if (stopped() || streamingTrack !== track) { complete = false; break }
+                var off = 0
+                while (off < pcm.size) {
+                    val n = track.write(pcm, off, pcm.size - off, AudioTrack.WRITE_BLOCKING)
+                    if (n <= 0 || streamingTrack !== track) { complete = false; break@outer }
+                    off += n
+                }
+                written += pcm.size
+            }
+            if (complete && written > 0) {
+                // Let the tail drain: wait until the play head reaches the last written frame.
+                val deadline = System.currentTimeMillis() + written * 1000L / sampleRate + 600L
+                while (System.currentTimeMillis() < deadline && !stopped() && streamingTrack === track) {
+                    val head = (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+                    if (head >= written) break
+                    kotlinx.coroutines.delay(30L)
+                }
+            }
+            complete && !stopped()
+        } finally {
+            synchronized(audioLock) {
+                try { track.stop() } catch (_: Throwable) {}
+                try { track.release() } catch (_: Throwable) {}
+                if (streamingTrack === track) streamingTrack = null
+            }
+            abandonFocus()
+        }
+    }
+
+    /**
      * Immediately stops and releases any active audio playback.
      */
     fun stopPlaying() {
         abandonFocus()
+        // A streaming track is only stopped here: its writer thread may be inside write(), and
+        // releasing under it can crash. stop() unblocks the write; playStream releases it.
+        streamingTrack?.let { t ->
+            streamingTrack = null
+            try { t.pause(); t.flush(); t.stop() } catch (_: Throwable) {}
+        }
         synchronized(audioLock) {
             activeAudioTrack?.let { track ->
                 try {
@@ -354,6 +461,36 @@ class SherpaVoiceEngine private constructor(
         @Volatile
         var preferredTts: String? = null
 
+        private val warmScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+        @Volatile private var warming: kotlinx.coroutines.Job? = null
+
+        /** The loaded engine, or null without loading anything (never blocks). */
+        fun peek(): SherpaVoiceEngine? = instance
+
+        /** True while [prewarm] is loading models in the background. */
+        val isWarming: Boolean get() = warming?.isActive == true
+
+        /**
+         * Loads the voice models in the background and runs one tiny synthesis, so the first real
+         * reply doesn't pay the 5–10 s model load (the old "app hangs, then talks" stall).
+         */
+        fun prewarm(context: Context) {
+            if (instance != null || warming?.isActive == true) return
+            val app = context.applicationContext
+            warming = warmScope.launch {
+                val e = getInstance(app) ?: return@launch
+                if (e.isTtsAvailable) runCatching { e.synthesize("Hi.") }
+            }
+        }
+
+        /** Waits up to [timeoutMs] for a background load already in progress; never starts one. */
+        suspend fun awaitWarm(timeoutMs: Long): SherpaVoiceEngine? {
+            instance?.let { return it }
+            val job = warming ?: return null
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { job.join() }
+            return instance
+        }
+
         fun getInstance(context: Context, customPaths: VoiceModelPaths? = null): SherpaVoiceEngine? {
             instance?.let { return it }
             return synchronized(this) {
@@ -366,7 +503,8 @@ class SherpaVoiceEngine private constructor(
                 }
                 if (created == null || (!created.isSttAvailable && !created.isTtsAvailable && !created.isVadAvailable)) {
                     try { created?.close() } catch (_: Throwable) {}
-                    nextRetryAt = System.currentTimeMillis() + 10 * 60_000L
+                    // Short back-off: a model that finishes downloading should be usable right away.
+                    nextRetryAt = System.currentTimeMillis() + 30_000L
                     return null
                 }
                 instance = created
@@ -417,11 +555,12 @@ class SherpaVoiceEngine private constructor(
          * engine is not closed here: a listening loop may still hold it, and releasing native
          * memory under it would crash. It is freed when the last holder lets go.
          */
-        fun reload() {
+        fun reload(context: Context? = null) {
             synchronized(this) {
                 instance = null
                 nextRetryAt = 0L
             }
+            context?.let { prewarm(it) }
         }
 
         fun create(context: Context, customPaths: VoiceModelPaths? = null): SherpaVoiceEngine? {

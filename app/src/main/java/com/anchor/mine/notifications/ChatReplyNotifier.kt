@@ -14,6 +14,7 @@ import com.anchor.mine.MainActivity
 import com.anchor.mine.MineApp
 import com.anchor.mine.alarms.NotificationChannels
 import com.anchor.mine.capture.CaptureNotifications
+import kotlinx.coroutines.launch
 
 object ChatReplyNotifier {
     const val NOTIFICATION_ID = 202611
@@ -21,7 +22,14 @@ object ChatReplyNotifier {
     /** Storage provider for testing or direct access */
     var storageProvider: (() -> Storage?)? = null
 
-    fun notify(context: Context, reply: String) {
+    /** Last known "hide notification content" choice, for calls made on the main thread; null until read. */
+    @Volatile private var hideContentCache: Boolean? = null
+
+    /**
+     * Posts Mine's message. [title] names why it was sent ("Morning briefing", "After your call");
+     * plain replies keep "Mine".
+     */
+    fun notify(context: Context, reply: String, title: String? = null) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -37,7 +45,7 @@ object ChatReplyNotifier {
         val channelId = NotificationChannels.CHAT_REPLY
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(com.anchor.mine.R.drawable.ic_notification)
-            .setContentTitle("Mine")
+            .setContentTitle(title?.let { "Mine \u00B7 $it" } ?: "Mine")
             .setContentText(snippet)
             .setStyle(NotificationCompat.BigTextStyle().bigText(reply.trim()))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -46,24 +54,26 @@ object ChatReplyNotifier {
             .setAutoCancel(true)
             .setVibrate(null)
 
-        val storage = storageProvider?.invoke() ?: run {
-            val app = context.applicationContext as? MineApp
+        // Never block the main thread on storage: there, the last known choice is used and the
+        // cache is refreshed in the background; elsewhere the setting is read directly.
+        val onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        val app = context.applicationContext as? MineApp
+        val hideContent = if (onMain) {
             if (app != null && app.sharedStorage.isCompleted) {
-                try {
-                    kotlinx.coroutines.runBlocking { app.sharedStorage.await() }
-                } catch (_: Throwable) {
-                    null
+                app.applicationScope.launch {
+                    runCatching { hideContentCache = app.sharedStorage.await().getSetting("privacy.hide_notification_content") == "1" }
                 }
-            } else null
-        }
-
-        val hideContent = if (storage != null) {
-            try {
-                kotlinx.coroutines.runBlocking { storage.getSetting("privacy.hide_notification_content") == "1" }
-            } catch (_: Throwable) {
-                false
             }
-        } else false
+            // Not read yet: hide, the private choice, rather than risk showing content.
+            hideContentCache ?: true
+        } else {
+            val storage = storageProvider?.invoke() ?: if (app != null && app.sharedStorage.isCompleted) {
+                runCatching { kotlinx.coroutines.runBlocking { app.sharedStorage.await() } }.getOrNull()
+            } else null
+            (storage?.let { st ->
+                runCatching { kotlinx.coroutines.runBlocking { st.getSetting("privacy.hide_notification_content") == "1" } }.getOrNull()
+            } ?: hideContentCache ?: false).also { hideContentCache = it }
+        }
         if (hideContent) {
             val publicNotification = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(com.anchor.mine.R.drawable.ic_notification)

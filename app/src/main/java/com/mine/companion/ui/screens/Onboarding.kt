@@ -350,8 +350,9 @@ fun S09Permissions() {
     val dispatch = mineDispatch()
     val p = mineSelect { it.platform }
     val fast = mineSelect { it.onboardingFastPath }
-    // Full setup continues to voice enrolment (needs the mic), then the Soul seed.
-    StepScreen(if (fast) ScreenId.S13 else ScreenId.S42) {
+    // Both paths continue to voice enrolment (skippable): ambient listening needs it to tell
+    // the user apart from everyone else. Quick setup then jumps to the end.
+    StepScreen(ScreenId.S42) {
         Txt("A few permissions", serifHeading(32f), Mine.Ink1)
         Txt("Only notifications matter for reminders. The rest are optional and can change any time.", mineText(14f, lineHeight = 1.625f), Hex.Mute, Modifier.padding(top = 8.dp, bottom = 20.dp))
         PermissionCard(

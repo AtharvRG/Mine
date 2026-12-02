@@ -120,20 +120,27 @@ private class OrbState(seed: Int?) {
     }
 }
 
+/**
+ * The voice orb. [volumes], when given and returning non-null, drives the orb from real audio
+ * (the original's "manual" mode): input = mic level, output = speech level, both 0..1. Read
+ * every frame, so pass a cheap lock-free getter. Null falls back to the per-state animation.
+ */
 @Composable
 fun Orb(
     colors: Pair<Color, Color>,
     agentState: AgentState?,
     modifier: Modifier = Modifier,
     seed: Int? = null,
+    volumes: (() -> Pair<Float, Float>?)? = null,
 ) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Orb33(colors, agentState, modifier, seed)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Orb33(colors, agentState, modifier, seed, volumes)
     else OrbFallback(colors, modifier)
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun Orb33(colors: Pair<Color, Color>, agentState: AgentState?, modifier: Modifier, seed: Int?) {
+private fun Orb33(colors: Pair<Color, Color>, agentState: AgentState?, modifier: Modifier, seed: Int?, volumes: (() -> Pair<Float, Float>?)?) {
+    val latestVolumes by rememberUpdatedState(volumes)
     val texture by produceState<Bitmap?>(null) { value = withContext(Dispatchers.Default) { runCatching { PerlinTexture.get() }.getOrNull() } }
     val tex = texture
     if (tex == null) {
@@ -153,6 +160,10 @@ private fun Orb33(colors: Pair<Color, Color>, agentState: AgentState?, modifier:
                 setFloatUniform("uTexSize", PerlinTexture.SIZE.toFloat())
                 setFloatUniform("uInverted", 1f)
             }
+        }.onFailure {
+            // Never fail silently again: a shader that doesn't compile used to look like "the orb
+            // is messed up" with no clue why. The fallback still draws.
+            android.util.Log.e("Orb", "Orb shader failed to compile; drawing the fallback", it)
         }.getOrNull()
     }
     if (shader == null) {
@@ -172,7 +183,8 @@ private fun Orb33(colors: Pair<Color, Color>, agentState: AgentState?, modifier:
                 if (s.opacity < 1f) s.opacity = min(1f, s.opacity + delta * 2f)
 
                 val t = s.time * 2f
-                val (targetIn, targetOut) = when (latestAgent) {
+                val manual = latestVolumes?.invoke()
+                val (targetIn, targetOut) = if (manual != null) manual.first.coerceIn(0f, 1f) to manual.second.coerceIn(0f, 1f) else when (latestAgent) {
                     null -> 0f to 0.3f
                     AgentState.Listening -> (0.55f + sin(t * 3.2f) * 0.35f).coerceIn(0f, 1f) to 0.45f
                     AgentState.Talking -> (0.65f + sin(t * 4.8f) * 0.22f).coerceIn(0f, 1f) to

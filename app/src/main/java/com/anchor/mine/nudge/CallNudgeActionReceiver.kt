@@ -68,13 +68,9 @@ class CallNudgeActionReceiver : BroadcastReceiver() {
                         val proactiveState = storage.getProactiveState()
                         val eval = callEngine.evaluateCandidate(callEventId, proactiveState)
                         if (eval is CallNudgeDecision.ReadyToNudge) {
+                            // Only the notification for now. The question joins the chat when it is
+                            // answered (typed or by voice), so a skipped nudge leaves no trace there.
                             CallNudgeNotifications.show(appContext, callEventId)
-                            // Also a chat message, so the question is waiting in the conversation.
-                            com.anchor.mine.notifications.ProactiveMessages.post(
-                                appContext, storage,
-                                "How did that call go? Anything you promised or need to remember from it?",
-                                source = "call", notify = false,
-                            )
                             storage.updateCallEventState(callEventId, CallNudgeState.NUDGED)
                         }
                     }
@@ -85,7 +81,12 @@ class CallNudgeActionReceiver : BroadcastReceiver() {
                             ?.trim()
 
                         if (!replyText.isNullOrEmpty()) {
-                            val msgId = QuickCapture.store(storage, replyText)
+                            // The question first, then the answer under it, both in today's chat.
+                            com.anchor.mine.notifications.ProactiveMessages.post(
+                                appContext, storage, CALL_QUESTION,
+                                source = com.anchor.core.ui.MessageOrigin.SRC_CALL, notify = false,
+                            )
+                            val msgId = QuickCapture.store(storage, replyText, com.anchor.core.ui.MessageAttrs.VIA_CALL_NOTE)
                             storage.updateCallEventState(callEventId, CallNudgeState.ANSWERED, nudgeId = msgId)
                             if (msgId != null) {
                                 app.captureController?.sendText(replyText, msgId)
@@ -106,5 +107,7 @@ class CallNudgeActionReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_EVALUATE_CALL_NUDGE = "com.anchor.mine.nudge.ACTION_EVALUATE_CALL_NUDGE"
+        /** What the call nudge asks; shown in the chat above the user's answer. */
+        const val CALL_QUESTION = "How did that call go? Anything you promised or need to remember from it?"
     }
 }

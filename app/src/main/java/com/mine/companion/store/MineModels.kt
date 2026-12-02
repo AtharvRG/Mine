@@ -25,6 +25,20 @@ enum class ScreenId {
     S44,
     /** Onboarding: a bit about you (personal details). */
     S45,
+    /** Updates & changelog. */
+    S46,
+    /** Listening check: what happened to each clip. */
+    S47,
+    /** Developer tools hub. */
+    S48,
+    /** Developer: every AI request and response. */
+    S49,
+    /** Developer: jobs, reminders, memory changes. */
+    S50,
+    /** Developer: database inspector. */
+    S51,
+    /** Developer: memory graph. */
+    S52,
 }
 
 enum class ModalId { M01, M02, M03, M04, M06, M07, M08, M09, M10, M16 }
@@ -110,7 +124,7 @@ data class SoulFact(
     val sensitive: Boolean? = null,
 )
 
-enum class ReceiptActionType { reschedule, note_update, reminder_add, wakeup_armed, ambiguity_resolved, created, completed, removed, memory, error }
+enum class ReceiptActionType { reschedule, note_update, reminder_add, wakeup_armed, ambiguity_resolved, created, completed, removed, memory, error, link, project }
 
 @Immutable
 data class DeterministicReceipt(
@@ -125,6 +139,12 @@ data class DeterministicReceipt(
     val undoToken: String? = null,
     /** The engine reported a failure ("Not found: dinner") rather than a change. */
     val isError: Boolean = false,
+    /** Open items that depend on this one; undo asks first when this is not empty. */
+    val dependents: List<String> = emptyList(),
+    /** Second line on the change card: "project · noticed later". */
+    val detail: String? = null,
+    /** Still working (the ↑ pass is reading): no undo, shows a spinner. */
+    val pending: Boolean = false,
 )
 
 @Immutable
@@ -171,6 +191,15 @@ data class ChatMessage(
     val proactive: Boolean = false,
     /** A fired reminder, shown as a compact line. */
     val isReminder: Boolean = false,
+    /** Mine's reasoning and steps for this reply, when there were any. */
+    val thinking: com.anchor.core.ui.ThinkingTrace? = null,
+    /** Why this message is here ("Morning briefing", "After your call", "Voice"); null for a plain turn. */
+    val originTitle: String? = null,
+    val originIcon: com.anchor.core.ui.MessageOrigin.Icon? = null,
+    /** The user changed this message after sending it. */
+    val edited: Boolean = false,
+    /** The logical day it belongs to (yyyy-MM-dd). */
+    val dayKey: String? = null,
 )
 
 @Immutable
@@ -205,7 +234,9 @@ data class AgentWakeupUi(
     val status: WakeupStatus,
 )
 
-enum class InboxKind { ambiguity, soul_proposal, duplicate, stale_30d, ambient }
+enum class InboxKind { ambiguity, soul_proposal, duplicate, stale_30d, ambient,
+    /** Phase 7: a question from the memory graph (moot steps, unblocked, merge, clash, empty project). */
+    graph }
 
 @Immutable
 data class InboxTriageItem(
@@ -277,6 +308,8 @@ data class MineUiState(
     val soulFacts: List<SoulFact>,
     val reminders: List<ReminderEntry>,
     val todayMessages: List<ChatMessage>,
+    /** The end of yesterday's conversation, shown at the top of today's when it carried on over the boundary. */
+    val todayBridge: List<ChatMessage> = emptyList(),
     val pastDayMessages: Map<String, List<ChatMessage>>,
     val agentWakeups: List<AgentWakeupUi>,
     val inboxItems: List<InboxTriageItem>,
@@ -382,7 +415,25 @@ sealed interface MineAction {
     data class AddNoteBullet(val noteId: String, val bullet: String) : MineAction
     data class CreateLivingNote(val title: String, val firstBullet: String) : MineAction
     data class ResolveAmbiguity(val messageId: String, val optionId: String) : MineAction
-    data class UndoReceipt(val messageId: String, val receiptId: String) : MineAction
+    /** [cascade]: also cancel the open items that depend on it. */
+    data class UndoReceipt(val messageId: String, val receiptId: String, val cascade: Boolean = false) : MineAction
+    /** Undo every change on one message's card (each still checked for dependents by the card). */
+    data class UndoAllReceipts(val messageId: String) : MineAction
+    /** The ↑ button on a bubble: save what's worth remembering from it and its neighbours. */
+    data class RememberMessage(val messageId: String) : MineAction
+    /** Opens (or with null closes) the Changes sheet for one message's card. */
+    data class OpenChanges(val messageId: String?) : MineAction
+    // Developer tools
+    data object LoadGraph : MineAction
+    data object LoadDbTables : MineAction
+    data class LoadDbRows(val table: String, val offset: Int = 0) : MineAction
+    /** Asks Android to stop battery-optimising Mine, so listening survives the screen going off. */
+    data object RequestBatteryExemption : MineAction
+    // Updates
+    data object CheckUpdates : MineAction
+    data object DownloadUpdate : MineAction
+    data object InstallUpdate : MineAction
+    data object SkipUpdate : MineAction
     data class SendChatMessage(val text: String) : MineAction
     /** Quote a message in the composer (swipe / long-press → Reply). Null clears it. */
     data class SetReplyTo(val draft: ReplyDraft?) : MineAction
@@ -400,12 +451,25 @@ sealed interface MineAction {
     data class DeleteModel(val id: String) : MineAction
     /** Makes an installed embedder or TTS engine the active one (re-indexes for embedders). */
     data class ActivateModel(val id: String) : MineAction
+    /** Makes an installed on-device chat model the backup and turns the on-device backup on. */
+    data class UseOnDeviceModel(val id: String) : MineAction
+    // Places (Settings → Places)
+    data object RefreshPlaces : MineAction
+    /** Saves the current Wi-Fi to the place tagged [kind] (home, work, college, gym, family, or custom) named [label]. */
+    data class AddCurrentWifi(val kind: String, val label: String) : MineAction
+    data class RemovePlaceWifi(val placeId: String, val ssid: String?, val bssid: String?) : MineAction
+    data class RenamePlace(val placeId: String, val label: String) : MineAction
+    data class DeletePlace(val placeId: String) : MineAction
     // Voice enrolment
     data class EnrollRecord(val index: Int) : MineAction
     data object EnrollStop : MineAction
     data class EnrollRedo(val index: Int) : MineAction
     data object EnrollSave : MineAction
     data object EnrollReset : MineAction
+    // "Check it's you" voice test. [other] = someone else is speaking.
+    data class VoiceCheckRecord(val other: Boolean) : MineAction
+    data object VoiceCheckStop : MineAction
+    data object VoiceCheckReset : MineAction
     // About-you interview chat (isolated: no web, no voice, its own history)
     data class AboutYouSend(val text: String) : MineAction
     data object AboutYouSuggest : MineAction

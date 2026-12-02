@@ -146,7 +146,7 @@ fun CalendarViewScreen(
         }
 
         LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(dayKeys) { dayKey ->
+            items(dayKeys, key = { it }) { dayKey ->
                 val nodes = calendarBuckets[dayKey] ?: emptyList()
                 val isSelected = selectedDayKey == dayKey
 
@@ -234,7 +234,7 @@ fun CalendarViewScreen(
 
                             if (state != null && state.selectedDayReminders.isNotEmpty() && state.selectedDayKey == dayKey) {
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Text("⏰ Reminders", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text("Reminders", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 state.selectedDayReminders.forEach { rem ->
                                     Row(
                                         modifier = Modifier
@@ -252,7 +252,7 @@ fun CalendarViewScreen(
 
                             if (state != null && state.selectedDayMessages.isNotEmpty() && state.selectedDayKey == dayKey) {
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Text("💬 Conversation (${state.selectedDayMessages.size})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                Text("Conversation (${state.selectedDayMessages.size})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                                 state.selectedDayMessages.take(5).forEach { msg ->
                                     Text(
                                         text = "${msg.role}: ${msg.content ?: "[redacted]"}",
@@ -292,7 +292,7 @@ fun CalendarViewScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
                         ) {
-                            items(sheetNodes) { node ->
+                            items(sheetNodes, key = { it.id }) { node ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

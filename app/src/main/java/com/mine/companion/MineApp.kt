@@ -206,6 +206,13 @@ private fun ScreenContent(s: ScreenId) {
         ScreenId.S43 -> com.mine.companion.ui.screens.S43NotificationSources()
         ScreenId.S44 -> com.mine.companion.ui.screens.S44Models()
         ScreenId.S45 -> com.mine.companion.ui.screens.S45AboutYouDetails()
+        ScreenId.S46 -> com.mine.companion.ui.screens.S46Updates()
+        ScreenId.S47 -> com.mine.companion.ui.screens.S47ListeningCheck()
+        ScreenId.S48 -> com.mine.companion.ui.screens.S48Developer()
+        ScreenId.S49 -> com.mine.companion.ui.screens.S49AiCalls()
+        ScreenId.S50 -> com.mine.companion.ui.screens.S50DevLogs()
+        ScreenId.S51 -> com.mine.companion.ui.screens.S51Database()
+        ScreenId.S52 -> com.mine.companion.ui.screens.S52Graph()
         else -> S31S40SystemScreen(s)
     }
 }

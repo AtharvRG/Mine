@@ -26,7 +26,7 @@ import kotlin.math.sqrt
  */
 class OnnxEmbedder(private val entry: ModelCatalog.Entry, dir: File) : Embedder, Closeable {
     private val spec = entry.embed ?: error("${entry.id} is not an embedding model")
-    private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
+    private val env: OrtEnvironment = com.anchor.mine.retrieval.OrtRuntime.environment()
     private val session: OrtSession
     private val tokenizer: HfTokenizer = HfTokenizer.fromJson(File(dir, "tokenizer.json").readText())
     private val lock = Any()
@@ -109,43 +109,4 @@ class OnnxEmbedder(private val entry: ModelCatalog.Entry, dir: File) : Embedder,
     }
 }
 
-/**
- * The embedder the app hands to retrieval: whichever model the user picked in Settings →
- * Models, or the built-in hash projection when none is installed. Switching changes [version],
- * so old vectors are simply ignored by search until the re-index writes new ones.
- */
-class SwitchableEmbedder(private val fallback: Embedder) : Embedder {
-    @Volatile private var active: Embedder = fallback
-
-    @Volatile private var activeEntryId: String? = null
-    /** Catalog id of the model in use, or null for the built-in fallback. */
-    val activeId: String? get() = activeEntryId
-
-    override val version: String get() = active.version
-    override val dim: Int get() = active.dim
-
-    override suspend fun embed(texts: List<String>, kind: Embedder.Kind): List<QuantVector> =
-        try {
-            active.embed(texts, kind)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            // A broken model must never break search: fall back for this call and the rest.
-            use(null, null)
-            fallback.embed(texts, kind)
-        }
-
-    /** Activates [entry] from [dir], or the fallback when either is null or the model won't load. Returns true on success. */
-    fun use(entry: ModelCatalog.Entry?, dir: File?): Boolean {
-        val old = active
-        val next: Embedder = if (entry == null || dir == null) fallback else try {
-            OnnxEmbedder(entry, dir)
-        } catch (_: Throwable) {
-            fallback
-        }
-        active = next
-        activeEntryId = if (next === fallback) null else entry?.id
-        if (old !== next && old is Closeable) runCatching { old.close() }
-        return next !== fallback || entry == null
-    }
-}
+// SwitchableEmbedder moved to SwitchableEmbedder.kt.

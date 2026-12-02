@@ -376,7 +376,7 @@ fun BackupScreen(
             title = { Text("Export Unencrypted Markdown?") },
             text = {
                 Text(
-                    "⚠️ WARNING: This will export all your notes, habits, soul facts, and chat history as plain, readable text WITHOUT encryption. Anyone with access to this file will be able to read it.\n\nThis export cannot be re-imported into Mine.",
+                    "WARNING: This will export all your notes, habits, soul facts, and chat history as plain, readable text WITHOUT encryption. Anyone with access to this file will be able to read it.\n\nThis export cannot be re-imported into Mine.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },

@@ -177,7 +177,7 @@ private fun BoardColumn(
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(nodes) { node ->
+                items(nodes, key = { it.id }) { node ->
                     Card(
                         modifier = Modifier.fillMaxWidth().testTag("boardCard-${node.id}"),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -206,7 +206,7 @@ private fun BoardColumn(
                             }
                             if (node.streakCurrent > 0) {
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text("🔥 Streak: ${node.streakCurrent} d", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text("Streak: ${node.streakCurrent} d", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = { onAction(node.id) }) {

@@ -24,11 +24,18 @@ object ProactiveMessages {
         source: String,
         kind: String = MessageAttrs.KIND_PROACTIVE,
         notify: Boolean = true,
+        /** The finer reason (MessageOrigin.SUB_*), which picks the title shown over the message. */
+        sub: String? = null,
+        /** A short line naming what this follows up on. */
+        reason: String? = null,
     ): String {
         val id = "a_${UUID.randomUUID()}"
-        storage.insertRawMessageWithAttrs(id, "assistant", text, null, MessageAttrs.proactive(source, kind))
+        storage.insertRawMessageWithAttrs(id, "assistant", text, null, MessageAttrs.proactive(source, kind, sub, reason))
         ChatEvents.externalMessageAdded(id)
-        if (notify) ChatReplyNotifier.notify(context, text)
+        if (notify) {
+            val title = com.anchor.core.ui.MessageOrigin.forAssistant(MessageAttrs.Parsed(null, kind, source, sub, reason))?.title
+            ChatReplyNotifier.notify(context, text, title = title)
+        }
         return id
     }
 }

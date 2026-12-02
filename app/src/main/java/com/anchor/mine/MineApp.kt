@@ -70,6 +70,16 @@ class MineApp : Application() {
      */
     val captureNotificationIds = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
+    /** Frees the on-device chat model (gigabytes) when Android is short of memory. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.anchor.mine.provider.AndroidOnDeviceLlmEngine.onTrimMemory(level)
+        // Woof is small (~60 MB loaded); only give it up when Android is about to kill us.
+        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            com.anchor.mine.voice.woof.WoofTts.release()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         registerActivityLifecycleCallbacks(com.anchor.mine.lifecycle.AppVisibilityTracker)

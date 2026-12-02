@@ -132,11 +132,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (action is UiAction.SetCurrentWifiAsHome) {
             val app = getApplication<Application>() as? MineApp
-            val enrolled = app?.contextSensingManager?.enrollCurrentWifiAsHome() ?: false
-            if (enrolled) {
-                controller?.addTransientReceipt(com.anchor.core.ui.ReceiptState(java.util.UUID.randomUUID().toString(), "Current Wi-Fi enrolled as Home place", null, isError = false, timestamp = System.currentTimeMillis()))
-            } else {
-                controller?.addTransientReceipt(com.anchor.core.ui.ReceiptState(java.util.UUID.randomUUID().toString(), "Could not read current Wi-Fi network (ensure Wi-Fi is connected)", null, isError = true, timestamp = System.currentTimeMillis()))
+            viewModelScope.launch {
+                val problem = app?.contextSensingManager?.addCurrentWifi("home", "Home") ?: "Place sensing isn't ready yet"
+                controller?.addTransientReceipt(com.anchor.core.ui.ReceiptState(java.util.UUID.randomUUID().toString(),
+                    problem ?: "This Wi-Fi is now Home", null, isError = problem != null, timestamp = System.currentTimeMillis()))
             }
             return
         }

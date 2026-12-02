@@ -341,7 +341,7 @@ fun HabitStreaksCard(streaks: List<HabitStreakSummary>) {
                     ) {
                         Text(habit.habitTitle, style = MaterialTheme.typography.bodyMedium)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("🔥 ${habit.currentStreak}d", style = MaterialTheme.typography.labelLarge, color = Color(0xFFE65100))
+                            Text("${habit.currentStreak}-day streak", style = MaterialTheme.typography.labelLarge, color = Color(0xFFE65100))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("(Best: ${habit.bestStreak}d)", style = MaterialTheme.typography.labelSmall)
                         }

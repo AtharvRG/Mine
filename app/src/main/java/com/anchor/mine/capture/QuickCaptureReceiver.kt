@@ -49,7 +49,9 @@ class QuickCaptureReceiver : BroadcastReceiver() {
                 val app = appContext as? MineApp ?: return@launch
                 val storage = app.sharedStorage.await()
 
-                val id = QuickCapture.store(storage, text) ?: return@launch
+                val via = if (notificationId == QuickCapture.CAPTURE_NOTIFICATION_ID) com.anchor.core.ui.MessageAttrs.VIA_CAPTURE
+                else com.anchor.core.ui.MessageAttrs.VIA_NOTIFICATION
+                val id = QuickCapture.store(storage, text, via) ?: return@launch
                 lastStoredId = id
 
                 // Stored. Everything after this point is best-effort presentation.

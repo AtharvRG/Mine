@@ -124,6 +124,15 @@ fun mineReducer(state: MineUiState, action: MineAction, now: Long = System.curre
                 else msg.copy(receipts = (msg.receipts ?: emptyList()).map { r -> if (r.id == action.receiptId) r.copy(undone = true) else r })
             },
         )
+        is MineAction.UndoAllReceipts -> state.copy(
+            todayMessages = state.todayMessages.map { msg ->
+                if (msg.id != action.messageId) msg
+                else msg.copy(receipts = (msg.receipts ?: emptyList()).map { r -> if (r.undoToken != null) r.copy(undone = true) else r })
+            },
+        )
+        is MineAction.RememberMessage, is MineAction.OpenChanges,
+        MineAction.LoadGraph, MineAction.LoadDbTables, is MineAction.LoadDbRows,
+        MineAction.RequestBatteryExemption, MineAction.CheckUpdates, MineAction.DownloadUpdate, MineAction.InstallUpdate, MineAction.SkipUpdate -> state
 
         // Optimistic bubble: the engine stores the real one and replaces this within a frame or two.
         is MineAction.SendChatMessage -> {
@@ -182,8 +191,10 @@ fun mineReducer(state: MineUiState, action: MineAction, now: Long = System.curre
         is MineAction.ImportBackup, is MineAction.ExportMarkdown, is MineAction.SetAutoBackupFolder,
         is MineAction.SetAmbientListening, MineAction.FinishOnboarding, is MineAction.SetDayWindow,
         is MineAction.SetReplyTo, MineAction.RefreshAmbient, is MineAction.SaveWhisperKeys, MineAction.LoadInstalledApps,
-        is MineAction.DownloadModel, is MineAction.CancelModel, is MineAction.DeleteModel, is MineAction.ActivateModel,
+        is MineAction.DownloadModel, is MineAction.CancelModel, is MineAction.DeleteModel, is MineAction.ActivateModel, is MineAction.UseOnDeviceModel,
+        MineAction.RefreshPlaces, is MineAction.AddCurrentWifi, is MineAction.RemovePlaceWifi, is MineAction.RenamePlace, is MineAction.DeletePlace,
         is MineAction.EnrollRecord, MineAction.EnrollStop, is MineAction.EnrollRedo, MineAction.EnrollSave, MineAction.EnrollReset,
+        is MineAction.VoiceCheckRecord, MineAction.VoiceCheckStop, MineAction.VoiceCheckReset,
         is MineAction.AboutYouSend, MineAction.AboutYouSuggest, MineAction.AboutYouReset -> state
 
         // Navigation happens in the store (it also sets the quote); nothing to do here.

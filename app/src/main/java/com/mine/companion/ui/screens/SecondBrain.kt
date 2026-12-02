@@ -845,6 +845,7 @@ fun S24InboxTriage(embedded: Boolean = false) {
                                     InboxKind.soul_proposal -> "ABOUT YOU"
                                     InboxKind.stale_30d -> "UNTOUCHED FOR 30 DAYS"
                                     InboxKind.ambient -> "HEARD WHILE LISTENING"
+                                    InboxKind.graph -> "CONNECTED ITEMS"
                                 },
                                 mineText(11f, 500, tracking = 0.05f), Hex.Zinc500,
                             )

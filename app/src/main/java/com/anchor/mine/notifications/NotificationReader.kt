@@ -112,7 +112,20 @@ object NotificationReader {
         if (busy) Speaker.stopNotifications() else scheduleCatchUp(context, 1_500)
     }
 
-    fun refreshAccess(context: Context) = publish(context)
+    /**
+     * Re-checks access and, when Android dropped our listener (Motorola's battery manager does
+     * this), asks the system to bind it again so reading resumes without the user noticing.
+     */
+    fun refreshAccess(context: Context) {
+        if (hasAccess(context) && !_status.value.listenerConnected) {
+            runCatching {
+                android.service.notification.NotificationListenerService.requestRebind(
+                    ComponentName(context, MineNotificationListener::class.java)
+                )
+            }
+        }
+        publish(context)
+    }
 
     internal fun onListenerConnected(context: Context, connected: Boolean) {
         _status.update { it.copy(listenerConnected = connected) }

@@ -40,6 +40,7 @@ object Lucide {
     val Check = g("check", "M20 6 9 17l-5-5")
     val X = g("x", "M18 6 6 18", "m6 6 12 12")
     val Plus = g("plus", "M5 12h14", "M12 5v14")
+    val ArrowUp = g("arrow-up", "m5 12 7-7 7 7", "M12 19V5")
     val Reply = g("reply", "m9 17-5-5 5-5", "M20 18v-2a4 4 0 0 0-4-4H4")
     val ChevronLeft = g("chevron-left", "m15 18-6-6 6-6")
     val ChevronRight = g("chevron-right", "m9 18 6-6-6-6")
@@ -146,6 +147,41 @@ object Lucide {
         "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
     )
     val MoonStar = g("moon-star", "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9", "M20 3v4", "M22 5h-4")
+
+    // Message origins (why Mine wrote), editing, and the day bridge.
+    val Sun = g(
+        "sun", circle(12f, 12f, 4f), "M12 2v2", "M12 20v2", "m4.93 4.93 1.41 1.41", "m17.66 17.66 1.41 1.41",
+        "M2 12h2", "M20 12h2", "m6.34 17.66-1.41 1.41", "m19.07 4.93-1.41 1.41",
+    )
+    val Sunrise = g(
+        "sunrise", "M12 2v8", "m4.93 10.93 1.41 1.41", "M2 18h2", "M20 18h2", "m19.07 10.93-1.41 1.41",
+        "M22 22H2", "m8 6 4-4 4 4", "M16 18a4 4 0 0 0-8 0",
+    )
+    val Sunset = g(
+        "sunset", "M12 10V2", "m4.93 10.93 1.41 1.41", "M2 18h2", "M20 18h2", "m19.07 10.93-1.41 1.41",
+        "M22 22H2", "m16 6-4 4-4-4", "M16 18a4 4 0 0 0-8 0",
+    )
+    val Phone = g(
+        "phone",
+        "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
+    )
+    val Target = g("target", circle(12f, 12f, 10f), circle(12f, 12f, 6f), circle(12f, 12f, 2f))
+    val Coffee = g(
+        "coffee", "M10 2v2", "M14 2v2", "M6 2v2",
+        "M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1",
+    )
+    val Pencil = g(
+        "pencil",
+        "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+        "m15 5 4 4",
+    )
+    val BellOff = g(
+        "bell-off", "M10.268 21a2 2 0 0 0 3.464 0",
+        "M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742", "m2 2 20 20",
+        "M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05",
+    )
+    val History = g("history", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2")
+    val UserCheck = g("user-check", "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", circle(9f, 7f, 4f), "m16 11 2 2 4-4")
     val Wifi = g("wifi", "M12 20h.01", "M2 8.82a15 15 0 0 1 20 0", "M5 12.859a10 10 0 0 1 14 0", "M8.5 16.429a5 5 0 0 1 7 0")
 
     // Added with the engine integration: settings, voice and notification-reading surfaces.

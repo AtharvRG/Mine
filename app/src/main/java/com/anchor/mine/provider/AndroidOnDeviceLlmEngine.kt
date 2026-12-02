@@ -5,9 +5,12 @@
 package com.anchor.mine.provider
 
 import android.content.Context
+import com.anchor.core.provider.LocalOutputFilter
+import com.anchor.core.provider.LocalPromptFormat
 import com.anchor.core.provider.OnDeviceLlmEngine
 import com.anchor.core.provider.RuleBasedLocalLlmEngine
 import com.anchor.core.provider.StreamEvent
+import com.anchor.core.voice.ModelCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.awaitClose
@@ -19,16 +22,16 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 /**
- * Android implementation of OnDeviceLlmEngine (v4 / P-010).
- * Checks for LiteRT-LM model weights on device storage; if absent or on inference failure,
- * gracefully falls back to RuleBasedLocalLlmEngine so the app never hangs or fails offline.
+ * Android implementation of OnDeviceLlmEngine (v4 / P-010, Phase 5b).
+ *
+ * Runs the on-device chat model the user downloaded (see [OnDeviceModels.resolve]) through
+ * LiteRT-LM, with that model family's chat template and a prompt cut to fit its cache. If there is
+ * no model, the runtime is missing, or inference fails, it falls back to [RuleBasedLocalLlmEngine]
+ * so the app never hangs or fails offline. Thinking models' `<think>` text is sent as reasoning,
+ * never as the reply.
  */
 class AndroidOnDeviceLlmEngine(
     private val context: Context,
@@ -36,112 +39,50 @@ class AndroidOnDeviceLlmEngine(
     private val ruleFallback: RuleBasedLocalLlmEngine = RuleBasedLocalLlmEngine()
 ) : OnDeviceLlmEngine {
 
-    private val defaultModelPath = File(context.filesDir, "models/gemma-2b-it.litertlm").absolutePath
-    private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
-
     private val isNativeAvailable: Boolean by lazy {
         try {
-            Class.forName("com.google.ai.edge.litertlm.LiteRtLmJni")
+            // Engine is referenced directly below, so it exists whenever this compiles; the check
+            // guards against a stripped build. Native-library load errors are caught per reply.
+            Class.forName("com.google.ai.edge.litertlm.Engine")
             true
         } catch (_: Throwable) {
             false
         }
     }
 
+    private fun resolveModel(): OnDeviceModels.Resolved? =
+        customModelPath?.let { OnDeviceModels.Resolved(null, it, ModelCatalog.LlmFamily.GEMMA, 1280) }
+            ?: OnDeviceModels.resolve(context)
+
     override suspend fun generateStream(prompt: String): Flow<StreamEvent> = flow {
         currentCoroutineContext().ensureActive()
-        val path = customModelPath ?: defaultModelPath
-        val file = File(path)
+        val model = runCatching { resolveModel() }.getOrNull()
+        val file = model?.let { File(it.path) }
 
-        if (isNativeAvailable && file.exists() && file.length() > 0) {
+        if (model != null && file != null && isNativeAvailable && file.exists() && file.length() > 0) {
             var emittedAny = false
             try {
-                val formattedPrompt = formatGemmaPrompt(prompt)
+                val rendered = LocalPromptFormat.format(model.family, prompt, model.contextTokens)
+                val filter = LocalOutputFilter(rendered.startsInThink, LocalPromptFormat.stopMarkers(model.family))
                 sessionMutex.withLock {
-                    val engine = getOrCreateEngine(path)
+                    val engine = getOrCreateEngine(model.path)
                     val session = engine.createSession()
                     val streamFlow = callbackFlow<StreamEvent> {
-                        val input = listOf(com.google.ai.edge.litertlm.InputData.Text(formattedPrompt))
-                        val initialBuffer = StringBuilder()
-                        var detected = false
-                        var isDirectJson = false
+                        val input = listOf(com.google.ai.edge.litertlm.InputData.Text(rendered.text))
+                        val envelope = EnvelopeWriter { trySend(StreamEvent.TextDelta(it)) }
 
                         session.generateContentStream(input, object : com.google.ai.edge.litertlm.ResponseCallback {
                             override fun onNext(chunk: String) {
-                                if (!detected) {
-                                    initialBuffer.append(chunk)
-                                    val trimmed = initialBuffer.toString().trimStart()
-                                    if (trimmed.isEmpty()) return
-                                    if (trimmed.startsWith("```json")) {
-                                        val afterFence = trimmed.removePrefix("```json").trimStart()
-                                        if (afterFence.startsWith("{")) {
-                                            detected = true
-                                            isDirectJson = true
-                                            trySend(StreamEvent.TextDelta(afterFence))
-                                            return
-                                        } else if (afterFence.isNotEmpty()) {
-                                            detected = true
-                                            isDirectJson = false
-                                            trySend(StreamEvent.TextDelta("{\"reply\": \""))
-                                            val escaped = escapeJson(initialBuffer.toString())
-                                            trySend(StreamEvent.TextDelta(escaped))
-                                            return
-                                        }
-                                        return
-                                    } else if (trimmed.startsWith("```")) {
-                                        val afterFence = trimmed.removePrefix("```").trimStart()
-                                        if (afterFence.startsWith("{")) {
-                                            detected = true
-                                            isDirectJson = true
-                                            trySend(StreamEvent.TextDelta(afterFence))
-                                            return
-                                        } else if (afterFence.isNotEmpty() && !afterFence.startsWith("j") && !afterFence.startsWith("json")) {
-                                            detected = true
-                                            isDirectJson = false
-                                            trySend(StreamEvent.TextDelta("{\"reply\": \""))
-                                            val escaped = escapeJson(initialBuffer.toString())
-                                            trySend(StreamEvent.TextDelta(escaped))
-                                            return
-                                        }
-                                        return
-                                    } else if (trimmed.startsWith("{")) {
-                                        detected = true
-                                        isDirectJson = true
-                                        trySend(StreamEvent.TextDelta(trimmed))
-                                        return
-                                    } else if (trimmed.length >= 12 || trimmed.contains("\n")) {
-                                        detected = true
-                                        isDirectJson = false
-                                        trySend(StreamEvent.TextDelta("{\"reply\": \""))
-                                        val escaped = escapeJson(initialBuffer.toString())
-                                        trySend(StreamEvent.TextDelta(escaped))
-                                        return
-                                    } else {
-                                        return
-                                    }
-                                }
-
-                                if (isDirectJson) {
-                                    val cleanChunk = if (chunk.endsWith("```")) chunk.removeSuffix("```") else chunk
-                                    trySend(StreamEvent.TextDelta(cleanChunk))
-                                } else {
-                                    val escaped = escapeJson(chunk)
-                                    trySend(StreamEvent.TextDelta(escaped))
-                                }
+                                val out = filter.push(chunk)
+                                if (out.reasoning.isNotEmpty()) trySend(StreamEvent.ReasoningDelta(out.reasoning))
+                                if (out.reply.isNotEmpty()) envelope.push(out.reply)
                             }
 
                             override fun onDone() {
-                                if (!detected) {
-                                    val trimmed = initialBuffer.toString().trim()
-                                    if (trimmed.startsWith("{")) {
-                                        trySend(StreamEvent.TextDelta(trimmed))
-                                    } else {
-                                        val escaped = escapeJson(trimmed)
-                                        trySend(StreamEvent.TextDelta("{\"reply\": \"$escaped\", \"calls\": []}"))
-                                    }
-                                } else if (!isDirectJson) {
-                                    trySend(StreamEvent.TextDelta("\", \"calls\": []}"))
-                                }
+                                val out = filter.finish()
+                                if (out.reasoning.isNotEmpty()) trySend(StreamEvent.ReasoningDelta(out.reasoning))
+                                if (out.reply.isNotEmpty()) envelope.push(out.reply)
+                                envelope.finish()
                                 trySend(StreamEvent.Finish("stop"))
                                 close()
                             }
@@ -164,10 +105,12 @@ class AndroidOnDeviceLlmEngine(
                 scheduleIdleUnload()
                 if (emittedAny) return@flow
             } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) { scheduleIdleUnload(); throw e }
                 if (emittedAny) {
                     emit(StreamEvent.Clear)
                 }
                 scheduleIdleUnload()
+                com.anchor.core.devlog.DevLog.event("job", "On-device model failed; using built-in replies", e.message)
                 android.util.Log.w("AndroidOnDeviceLlm", "Native LLM generation failed (${e.message}), falling back to rule engine")
             }
         }
@@ -180,33 +123,49 @@ class AndroidOnDeviceLlmEngine(
     }.flowOn(Dispatchers.Default)
 
     /**
-     * Parses OpenAI wire JSON and formats as Gemma chat template:
-     * <start_of_turn>user\n...<end_of_turn>\n<start_of_turn>model\n
+     * Mine's replies are a JSON envelope (`{"reply": …, "calls": […]}`). A small model either
+     * writes that itself (passed through, minus code fences) or writes plain text (wrapped).
+     * Which one is decided from the first few characters.
      */
-    private fun formatGemmaPrompt(rawPrompt: String): String {
-        return try {
-            val trimmed = rawPrompt.trim()
-            if (!trimmed.startsWith("{")) return rawPrompt
+    private class EnvelopeWriter(private val send: (String) -> Unit) {
+        private val head = StringBuilder()
+        private var mode = 0 // 0 = undecided, 1 = model writes JSON, 2 = plain text being wrapped
 
-            val root = jsonParser.parseToJsonElement(trimmed).jsonObject
-            val messages = root["messages"]?.jsonArray
-            if (messages.isNullOrEmpty()) return rawPrompt
-
-            buildString {
-                for (elem in messages) {
-                    val obj = elem.jsonObject
-                    val role = obj["role"]?.jsonPrimitive?.content ?: "user"
-                    val content = obj["content"]?.jsonPrimitive?.content ?: ""
-                    val gemmaRole = when (role) {
-                        "assistant", "model" -> "model"
-                        else -> "user"
+        fun push(text: String) {
+            when (mode) {
+                1 -> send(text.removeSuffix("```"))
+                2 -> send(escapeJson(text))
+                else -> {
+                    head.append(text)
+                    val t = head.toString().trimStart()
+                    if (t.isEmpty()) return
+                    val unfenced = when {
+                        t.startsWith("```json") -> t.removePrefix("```json").trimStart()
+                        t.startsWith("```") -> t.removePrefix("```").trimStart()
+                        else -> t
                     }
-                    append("<start_of_turn>$gemmaRole\n$content<end_of_turn>\n")
+                    val fenceOpen = t.startsWith("```")
+                    when {
+                        unfenced.startsWith("{") -> { mode = 1; send(unfenced.removeSuffix("```")) }
+                        fenceOpen && (unfenced.isEmpty() || "json".startsWith(unfenced)) -> return // fence still arriving
+                        unfenced.length >= 12 || unfenced.contains('\n') || !fenceOpen && t.length >= 12 -> {
+                            mode = 2; send("{\"reply\": \""); send(escapeJson(unfenced))
+                        }
+                        else -> return
+                    }
                 }
-                append("<start_of_turn>model\n")
             }
-        } catch (_: Throwable) {
-            rawPrompt
+        }
+
+        fun finish() {
+            when (mode) {
+                1 -> Unit
+                2 -> send("\", \"calls\": []}")
+                else -> {
+                    val t = head.toString().trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                    if (t.startsWith("{")) send(t) else send("{\"reply\": \"${escapeJson(t)}\", \"calls\": []}")
+                }
+            }
         }
     }
 
@@ -255,15 +214,25 @@ class AndroidOnDeviceLlmEngine(
                 idleUnloadJob?.cancel()
                 idleUnloadJob = unloadScope.launch {
                     kotlinx.coroutines.delay(120_000L) // Unload after 2 minutes of idle time
-                    closeCachedEngine()
+                    // Never close the engine under a reply that is still being written.
+                    sessionMutex.withLock { closeCachedEngine() }
                 }
             }
         }
 
         fun onTrimMemory(level: Int) {
-            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-                closeCachedEngine()
+            // Not on UI_HIDDEN: leaving the app for a moment shouldn't throw away a loaded model.
+            val low = level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+            if (low) {
+                unloadScope.launch { sessionMutex.withLock { closeCachedEngine() } }
             }
+        }
+
+        /** Closes the engine once no reply is using it: before a model is deleted or switched. */
+        suspend fun release() {
+            sessionMutex.withLock { closeCachedEngine() }
         }
 
         fun closeCachedEngine() {

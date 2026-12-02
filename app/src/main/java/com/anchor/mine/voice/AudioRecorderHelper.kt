@@ -33,6 +33,25 @@ class AudioRecorderHelper(
     companion object {
         @Volatile
         var isForegroundMicActive: Boolean = false
+
+        /**
+         * Tells ambient listening to let go of the mic before voice mode opens its own recorder.
+         * Previously the flag was set only after recording had started, so both recorders ran
+         * at once for up to 10 s and Android gave one of them silence.
+         */
+        fun claimForegroundMic() { isForegroundMicActive = true }
+        fun releaseForegroundMic() { micOwner = null; isForegroundMicActive = false }
+
+        /** The foreground recorder that currently owns the flag; a stale one can't clear it. */
+        @Volatile
+        private var micOwner: AudioRecorderHelper? = null
+    }
+
+    private fun releaseFlagIfOwner() {
+        if (isForegroundUserMic && micOwner === this) {
+            micOwner = null
+            isForegroundMicActive = false
+        }
     }
 
     @Volatile
@@ -89,7 +108,10 @@ class AudioRecorderHelper(
 
             audioRecord = record
             isRecording = true
-            if (isForegroundUserMic) isForegroundMicActive = true
+            if (isForegroundUserMic) {
+                micOwner = this
+                isForegroundMicActive = true
+            }
 
             recordingJob = coroutineScope.launch(Dispatchers.IO) {
                 val shortBuffer = ShortArray(minBufferSize)
@@ -97,6 +119,7 @@ class AudioRecorderHelper(
                 try {
                     while (isActive && isRecording) {
                         val read = record.read(shortBuffer, 0, shortBuffer.size)
+                        if (read < 0) break
                         if (read > 0) {
                             var sumSq = 0.0
                             val floats = FloatArray(read)
@@ -107,6 +130,7 @@ class AudioRecorderHelper(
                             }
                             currentRms = sqrt(sumSq / read).toFloat()
                             val shouldStop = synchronized(lock) {
+                                if (!isRecording) return@synchronized true
                                 chunkList.add(floats)
                                 totalSampleCount += read
                                 if (totalSampleCount >= maxSamples) {
@@ -130,7 +154,6 @@ class AudioRecorderHelper(
                         }
                     }
                 } finally {
-                    if (isForegroundUserMic) isForegroundMicActive = false
                     try {
                         record.stop()
                     } catch (_: Throwable) {}
@@ -142,6 +165,9 @@ class AudioRecorderHelper(
                             audioRecord = null
                             isRecording = false
                         }
+                        // Only the newest recording owns the flag; an old reader finishing late
+                        // must not tell ambient the mic is free while voice mode is using it.
+                        if (audioRecord == null) releaseFlagIfOwner()
                     }
                 }
             }
@@ -164,21 +190,20 @@ class AudioRecorderHelper(
         }
     }
 
+    /**
+     * Stops and returns everything recorded. Only `stop()` is called here: `release()` while the
+     * reader thread is inside `read()` can crash natively, so the reader releases on its way out.
+     */
     fun stopRecording(): FloatArray {
+        val record: AudioRecord?
         synchronized(lock) {
             isRecording = false
-            if (isForegroundUserMic) isForegroundMicActive = false
-            recordingJob?.cancel()
+            releaseFlagIfOwner()
+            record = audioRecord
+        }
+        try { record?.stop() } catch (_: Throwable) {}
+        synchronized(lock) {
             recordingJob = null
-
-            try {
-                audioRecord?.stop()
-                audioRecord?.release()
-            } catch (_: Exception) {
-            } finally {
-                audioRecord = null
-            }
-
             val result = FloatArray(totalSampleCount)
             var offset = 0
             for (chunk in chunkList) {
@@ -193,21 +218,16 @@ class AudioRecorderHelper(
     }
 
     fun cancelRecording() {
+        val record: AudioRecord?
         synchronized(lock) {
             isRecording = false
-            if (isForegroundUserMic) isForegroundMicActive = false
-            recordingJob?.cancel()
+            releaseFlagIfOwner()
+            record = audioRecord
             recordingJob = null
-            try {
-                audioRecord?.stop()
-                audioRecord?.release()
-            } catch (_: Exception) {
-            } finally {
-                audioRecord = null
-            }
             chunkList.clear()
             totalSampleCount = 0
             currentRms = 0f
         }
+        try { record?.stop() } catch (_: Throwable) {}
     }
 }

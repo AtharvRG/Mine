@@ -105,7 +105,7 @@ class LiveSmoke15Test {
             "remind me to submit report tomorrow at 4pm",
             "remind me in २ mins to take medicine",
             "remind me to prepare the presentation slides for the quarterly review meeting tomorrow at 10am",
-            "remind me to buy 🍎 and 🥛 at 6pm",
+            "remind me to buy \uD83C\uDF4E and \uD83E\uDD5B at 6pm",
             "remind me to call mom at 6 and cancel the gym thing"
         )
 

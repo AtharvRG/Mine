@@ -120,6 +120,13 @@ class MineStore(application: Application) : AndroidViewModel(application) {
         chat.onAction(UiAction.DrainQueuedTurns)
 
         viewModelScope.launch(Dispatchers.IO) { recoverMissedAndCaptures(g) }
+        // First start of a new version: one-time steps, then (at most daily) an update check.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { com.anchor.mine.update.AppMigrations.run(g.storage) }
+            delay(4_000) // after the first frames, never competing with startup
+            val st = com.anchor.mine.update.UpdateManager.check(g.storage)
+            st.available?.let { showToast("Mine ${it.versionName} is available — Settings → Updates") }
+        }
         viewModelScope.launch { collect(g) }
         viewModelScope.launch { platformTicker() }
     }
@@ -147,9 +154,15 @@ class MineStore(application: Application) : AndroidViewModel(application) {
 
     private suspend fun collect(g: AppGraph) {
         // Extras the companion UI shows live: ambient pipeline status, voice enrolment, model downloads.
-        val extras = combine(AmbientStatusBus.pipeline, com.anchor.mine.voice.VoiceEnrollmentSession.ui, g.modelManager.state) { p, en, m -> Triple(p, en, m) }
-        val plat = combine(platform, extras) { pl, (pipe, enroll, models) ->
-            pl.copy(ambientPipeline = pipe, enrollment = enroll, models = models)
+        val extras = combine(
+            AmbientStatusBus.pipeline,
+            com.anchor.mine.voice.VoiceEnrollmentSession.ui,
+            g.modelManager.state,
+            g.reindexProgress,
+            com.anchor.mine.voice.VoiceCheckSession.ui,
+        ) { p, en, m, r, vc -> PlatformExtras(p, en, m, r?.let { ReindexUi(it.done, it.total) }, vc) }
+        val plat = combine(platform, extras) { pl, x ->
+            pl.copy(ambientPipeline = x.pipeline, enrollment = x.enrollment, models = x.models, reindex = x.reindex, voiceCheck = x.voiceCheck)
         }
         val device = combine(
             AmbientStatusBus.state,
@@ -222,6 +235,7 @@ class MineStore(application: Application) : AndroidViewModel(application) {
             recentlyClosedIds = slices.recentlyClosedIds,
             reminders = reminders,
             todayMessages = slices.todayMessages,
+            todayBridge = slices.todayBridge,
             pastDayMessages = past,
             livingNotes = slices.livingNotes,
             soulFacts = slices.soulFacts,
@@ -268,7 +282,7 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                 heard = d.reader.feed,
                 heardPendingCatchUp = d.reader.pendingCatchUp,
                 recentApps = d.reader.recentApps,
-                voice = VoiceUi(voicePhase, d.voice.heard, d.voice.reply, d.voice.problem),
+                voice = VoiceUi(voicePhase, d.voice.heard, d.voice.reply, d.voice.problem, d.voice.notice),
                 speakingId = d.speakingId,
             ),
         )
@@ -304,10 +318,27 @@ class MineStore(application: Application) : AndroidViewModel(application) {
             e.notificationReading, e.hideNotificationContent,
             e.profile.dayStartMinute, e.profile.dayEndMinute, app,
         )
-        val tts = e.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS]
+        com.anchor.core.devlog.DevLog.enabled = e.profile.prefs["ui.dev_mode"] == "1"
+        // The on-device model choice lives in settings (so backups carry it) and is mirrored for the engine.
+        if (e.initialLoadComplete) {
+            val llm = e.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_LLM].orEmpty()
+            if (llm != mirroredLlm) {
+                mirroredLlm = llm
+                com.anchor.mine.provider.OnDeviceModels.setActive(app, llm.ifBlank { null })
+            }
+        }
+        val tts = e.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS]?.ifBlank { null }
+        com.anchor.mine.voice.woof.WoofTts.voice = e.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_WOOF_VOICE]?.ifBlank { null } ?: "juno"
+        if (tts == com.anchor.mine.voice.woof.WoofTts.ID) com.anchor.mine.voice.woof.WoofTts.prewarm(app)
         if (tts != com.anchor.mine.voice.SherpaVoiceEngine.preferredTts) {
+            // Leaving Woof: give its memory back.
+            if (com.anchor.mine.voice.SherpaVoiceEngine.preferredTts == com.anchor.mine.voice.woof.WoofTts.ID) com.anchor.mine.voice.woof.WoofTts.release()
             com.anchor.mine.voice.SherpaVoiceEngine.preferredTts = tts
-            com.anchor.mine.voice.SherpaVoiceEngine.reload()
+            com.anchor.mine.voice.SherpaVoiceEngine.reload(app)
+        } else if (!voicePrewarmed) {
+            // Load voice models once, in the background, so the first spoken reply is instant.
+            voicePrewarmed = true
+            com.anchor.mine.voice.SherpaVoiceEngine.prewarm(app)
         }
         val r = e.lastActionResult
         if (r != null && r.seq > lastResultSeq) {
@@ -374,7 +405,8 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                 }
                 ScreenId.S22, ScreenId.S29 -> engine(UiAction.LoadMemory)
                 ScreenId.S43 -> dispatch(MineAction.LoadInstalledApps)
-                ScreenId.S44 -> graph?.let { g ->
+                ScreenId.S34 -> dispatch(MineAction.RefreshPlaces)
+                ScreenId.S44, ScreenId.S39 -> graph?.let { g ->
                     val prefs = before.engine.profile.prefs
                     g.modelManager.refresh(activeEmbedder = g.embedder.activeId, activeTts = prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS])
                 } ?: Unit
@@ -449,8 +481,64 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                 if (pid != null) engine(UiAction.ConfirmProposal(pid, action.optionId))
             }
             is MineAction.UndoReceipt -> {
-                val token = before.todayMessages.firstOrNull { it.id == action.messageId }?.receipts?.firstOrNull { it.id == action.receiptId }?.undoToken
-                if (token != null) engine(UiAction.Undo(token)) else showToast("This change can't be undone")
+                val token = receiptsOf(before, action.messageId).firstOrNull { it.id == action.receiptId }?.undoToken
+                if (token != null) engine(UiAction.Undo(token, cascade = action.cascade)) else showToast("This change can't be undone")
+            }
+            is MineAction.UndoAllReceipts -> {
+                // Newest first, so links go before the items they join and nothing is left dangling.
+                val tokens = receiptsOf(before, action.messageId).filter { it.undone != true }.mapNotNull { it.undoToken }.reversed()
+                if (tokens.isEmpty()) showToast("Nothing here can be undone") else tokens.forEach { engine(UiAction.Undo(it)) }
+            }
+            is MineAction.RememberMessage -> {
+                engine(UiAction.RememberMessage(action.messageId))
+            }
+            is MineAction.OpenChanges -> platform.update { it.copy(changesSheetFor = action.messageId) }
+            MineAction.RequestBatteryExemption -> requestBatteryExemption()
+            MineAction.LoadGraph -> viewModelScope.launch(Dispatchers.IO) {
+                val st = graph?.storage ?: return@launch
+                // Open items plus anything closed in the last 30 days, so finished branches still show.
+                val open = runCatching { st.getActiveNodes(400) }.getOrDefault(emptyList())
+                val closed = runCatching { st.getNodesClosedBetween(System.currentTimeMillis() - 30L * 86_400_000, System.currentTimeMillis()) }.getOrDefault(emptyList())
+                val edges = runCatching { st.getAllEdges(2_000) }.getOrDefault(emptyList())
+                val nodes = (open + closed).distinctBy { it.id }
+                val ids = nodes.map { it.id }.toMutableSet()
+                // Edges can point at nodes outside the loaded set (older, archived): fetch those too.
+                val missing = edges.flatMap { listOf(it.srcId, it.dstId) }.filter { it !in ids }.distinct().take(200)
+                val extra = missing.mapNotNull { id -> runCatching { st.getNode(id) }.getOrNull() }
+                val all = nodes + extra
+                platform.update {
+                    it.copy(graph = GraphUi(
+                        nodes = all.map { n -> GraphNodeUi(n.id, n.title, n.type, n.status, n.body) },
+                        edges = edges.filter { e -> all.any { it.id == e.srcId } && all.any { it.id == e.dstId } }
+                            .map { e -> GraphEdgeUi(e.id, e.srcId, e.dstId, e.type) },
+                        loadedAt = System.currentTimeMillis(),
+                    ))
+                }
+            }
+            MineAction.LoadDbTables -> viewModelScope.launch(Dispatchers.IO) {
+                val st = graph?.storage ?: return@launch
+                platform.update { it.copy(devTables = runCatching { st.devTables() }.getOrDefault(emptyList())) }
+            }
+            is MineAction.LoadDbRows -> viewModelScope.launch(Dispatchers.IO) {
+                val st = graph?.storage ?: return@launch
+                val rows = runCatching { st.devRows(action.table, 50, action.offset) }.getOrDefault(emptyList())
+                platform.update { it.copy(devTable = action.table, devRows = rows, devOffset = action.offset) }
+            }
+            MineAction.CheckUpdates -> viewModelScope.launch {
+                val st = graph?.storage ?: return@launch showToast("Mine is still starting up")
+                val r = com.anchor.mine.update.UpdateManager.check(st, force = true)
+                if (r.error == null && r.available == null) showToast("You're on the newest version")
+            }
+            MineAction.DownloadUpdate -> viewModelScope.launch {
+                val rel = com.anchor.mine.update.UpdateManager.state.value.available ?: return@launch
+                com.anchor.mine.update.UpdateManager.download(app, rel)?.let { showToast(it) }
+            }
+            MineAction.InstallUpdate -> com.anchor.mine.update.UpdateManager.install(app)?.let { showToast(it) }
+            MineAction.SkipUpdate -> viewModelScope.launch {
+                val st = graph?.storage ?: return@launch
+                val rel = com.anchor.mine.update.UpdateManager.state.value.available ?: return@launch
+                com.anchor.mine.update.UpdateManager.skip(st, rel)
+                showToast("Skipped ${rel.versionName}. You'll hear about the next one.")
             }
             is MineAction.SendChatMessage -> if (action.text.isNotBlank()) {
                 Speaker.stopNotifications()
@@ -489,27 +577,72 @@ class MineStore(application: Application) : AndroidViewModel(application) {
             is MineAction.DeleteModel -> {
                 val g = graph ?: return
                 val e = com.anchor.core.voice.ModelCatalog.byId(action.id)
-                if (e?.embed != null && g.embedder.activeId == e.id) {
-                    g.activateEmbedder(null)
-                    engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER, ""))
+                viewModelScope.launch(Dispatchers.IO) {
+                    // Stop using it before its files go, so no call is reading a deleted model.
+                    if (e?.embed != null && g.embedder.activeId == e.id) {
+                        g.activateEmbedder(null)
+                        engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER, ""))
+                    }
+                    if (e?.kind == com.anchor.core.voice.ModelAssetKind.LLM) {
+                        // Close the runtime first (it waits for a reply in progress), so nothing reads a deleted file.
+                        com.anchor.mine.provider.AndroidOnDeviceLlmEngine.release()
+                        if (_state.value.engine.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_LLM] == e.id) {
+                            engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_LLM, ""))
+                            com.anchor.mine.provider.OnDeviceModels.setActive(app, null)
+                            mirroredLlm = ""
+                        }
+                    }
+                    if (e?.kind == com.anchor.core.voice.ModelAssetKind.TTS &&
+                        _state.value.engine.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS] == e.id) {
+                        engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS, ""))
+                        com.anchor.mine.voice.SherpaVoiceEngine.preferredTts = null
+                        com.anchor.mine.voice.SherpaVoiceEngine.reload(app)
+                    }
+                    g.modelManager.delete(action.id)
+                    refreshPlatform()
+                    showToast("Deleted")
                 }
-                g.modelManager.delete(action.id)
-                viewModelScope.launch { refreshPlatform() }
-                showToast("Deleted")
             }
             is MineAction.ActivateModel -> activateModel(action.id)
+            is MineAction.UseOnDeviceModel -> {
+                if (!before.engine.onDeviceFallbackEnabled) engine(UiAction.SetOnDeviceFallback(true))
+                activateModel(action.id, backupOn = true)
+            }
+            MineAction.RefreshPlaces -> viewModelScope.launch(Dispatchers.IO) { refreshPlaces() }
+            is MineAction.AddCurrentWifi -> addCurrentWifi(action.kind, action.label)
+            is MineAction.RemovePlaceWifi -> viewModelScope.launch(Dispatchers.IO) {
+                (app as? MineApp)?.contextSensingManager?.removeWifi(action.placeId, action.ssid, action.bssid)
+                refreshPlaces()
+            }
+            is MineAction.RenamePlace -> viewModelScope.launch(Dispatchers.IO) {
+                (app as? MineApp)?.contextSensingManager?.renamePlace(action.placeId, action.label)
+                refreshPlaces()
+            }
+            is MineAction.DeletePlace -> viewModelScope.launch(Dispatchers.IO) {
+                (app as? MineApp)?.contextSensingManager?.deletePlace(action.placeId)
+                refreshPlaces()
+                showToast("Place removed")
+            }
             is MineAction.EnrollRecord -> {
                 if (!hasMic()) { _permissionRequests.tryEmit(Manifest.permission.RECORD_AUDIO); return }
                 com.anchor.mine.voice.VoiceEnrollmentSession.record(app, viewModelScope, action.index)
             }
             MineAction.EnrollStop -> com.anchor.mine.voice.VoiceEnrollmentSession.stop()
+            is MineAction.VoiceCheckRecord -> {
+                if (!hasMic()) { _permissionRequests.tryEmit(Manifest.permission.RECORD_AUDIO); return }
+                val g = graph ?: return showToast("Mine is still starting up")
+                com.anchor.mine.voice.VoiceCheckSession.record(app, viewModelScope, g.storage, action.other)
+            }
+            MineAction.VoiceCheckStop -> com.anchor.mine.voice.VoiceCheckSession.stop()
+            MineAction.VoiceCheckReset -> com.anchor.mine.voice.VoiceCheckSession.reset()
             is MineAction.EnrollRedo -> com.anchor.mine.voice.VoiceEnrollmentSession.redo(action.index)
             MineAction.EnrollReset -> com.anchor.mine.voice.VoiceEnrollmentSession.reset()
             MineAction.EnrollSave -> viewModelScope.launch(Dispatchers.IO) {
                 val g = graph ?: return@launch showToast("Mine is still starting up")
                 val ok = runCatching { com.anchor.mine.voice.VoiceEnrollmentSession.save(g.storage) }.getOrDefault(false)
-                showToast(if (ok) "Voice saved — Mine will know it's you" else "Record the clips again first")
+                showToast(if (ok) "Voice saved. Try \u201CCheck it's you\u201D below." else "Record the clips again first")
                 if (ok) {
+                    com.anchor.mine.voice.VoiceCheckSession.reset()
                     engine(UiAction.LoadMemory)
                     AmbientForegroundService.refresh(app)
                 }
@@ -572,10 +705,7 @@ class MineStore(application: Application) : AndroidViewModel(application) {
             }
 
             is MineAction.Engine -> when (val a = action.action) {
-                is UiAction.SetCurrentWifiAsHome -> viewModelScope.launch(Dispatchers.IO) {
-                    val ok = (app as? MineApp)?.contextSensingManager?.enrollCurrentWifiAsHome() ?: false
-                    showToast(if (ok) "This Wi-Fi is now Home" else "Connect to your home Wi-Fi first, then try again")
-                }
+                is UiAction.SetCurrentWifiAsHome -> addCurrentWifi("home", "Home")
                 is UiAction.BookmarkAmbientLast2Min -> {
                     if (AmbientStatusBus.isRunning) AmbientForegroundService.bookmark(app)
                     else showToast("Turn on listening first")
@@ -660,6 +790,7 @@ class MineStore(application: Application) : AndroidViewModel(application) {
             id.startsWith("s:") -> engine(if (accept) UiAction.AcceptSoulFact(raw) else UiAction.RejectSoulFact(raw))
             id.startsWith("a:") -> engine(if (accept) UiAction.AcceptAmbientItem(raw) else UiAction.RejectAmbientItem(raw))
             id.startsWith("st:") -> engine(if (accept) UiAction.KeepStale(raw) else UiAction.CancelStale(raw))
+            id.startsWith("g:") -> engine(UiAction.ResolveGraphSuggestion(raw, accept))
         }
         showToast(if (accept) "Done" else "Dismissed")
     }
@@ -688,10 +819,35 @@ class MineStore(application: Application) : AndroidViewModel(application) {
             }
             engine(UiAction.SetPref("ambient.enabled", "1"))
             runCatching { AmbientForegroundService.start(app) }.onFailure { showToast("Couldn't start listening: ${it.message ?: "unknown error"}") }
+            val st = _state.value
+            if (!st.engine.voiceprintEnrolled && st.engine.profile.prefs["ambient.voice_warned"] != "1") {
+                // First time without a voiceprint: say plainly what that means.
+                engine(UiAction.SetPref("ambient.voice_warned", "1"))
+                showToast("Mine doesn't know your voice yet, so it may mistake others for you. Teach it in Listening → Your voice.")
+            }
+            if (!batteryUnrestricted() && st.engine.profile.prefs["ambient.battery_asked"] != "1") {
+                engine(UiAction.SetPref("ambient.battery_asked", "1"))
+                requestBatteryExemption()
+            }
         } else {
             engine(UiAction.SetPref("ambient.enabled", "0"))
             AmbientForegroundService.stop(app)
             Speaker.stopNotifications()
+        }
+    }
+
+    private fun batteryUnrestricted(): Boolean =
+        (app.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isIgnoringBatteryOptimizations(app.packageName) == true
+
+    /** Motorola stops background services aggressively; this keeps listening and alarms alive. */
+    private fun requestBatteryExemption() {
+        runCatching {
+            @android.annotation.SuppressLint("BatteryLife")
+            val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${app.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            app.startActivity(i)
+        }.onFailure {
+            runCatching { app.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
     }
 
@@ -707,6 +863,13 @@ class MineStore(application: Application) : AndroidViewModel(application) {
     /** Called by the Activity after a permission prompt is answered. */
     fun onPermissionResult(permission: String, granted: Boolean) {
         viewModelScope.launch { refreshPlatform() }
+        if (permission == Manifest.permission.ACCESS_FINE_LOCATION) {
+            if (granted) (app as? MineApp)?.contextSensingManager?.checkAndApplySettings()
+            viewModelScope.launch(Dispatchers.IO) { refreshPlaces() }
+            val pending = pendingWifiAdd
+            pendingWifiAdd = null
+            if (granted && pending != null) addCurrentWifi(pending.first, pending.second)
+        }
         if (permission == Manifest.permission.RECORD_AUDIO) {
             if (granted && startVoiceAfterMic) startVoice()
             if (granted && startAmbientAfterMic) setAmbient(true)
@@ -785,6 +948,7 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                 systemSttAvailable = android.speech.SpeechRecognizer.isRecognitionAvailable(app),
                 is24Hour = android.text.format.DateFormat.is24HourFormat(app),
                 lowPower = (app.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true,
+                batteryUnrestricted = batteryUnrestricted(),
                 contextLabel = ctxLabel,
             )
         }
@@ -798,30 +962,116 @@ class MineStore(application: Application) : AndroidViewModel(application) {
         when {
             entry.embed != null && prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER].isNullOrBlank() -> activateModel(entry.id)
             entry.kind == com.anchor.core.voice.ModelAssetKind.TTS && prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS].isNullOrBlank() -> activateModel(entry.id)
+            entry.kind == com.anchor.core.voice.ModelAssetKind.LLM &&
+                prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_LLM].let { cur -> cur.isNullOrBlank() || com.anchor.core.voice.ModelCatalog.byId(cur)?.let { g.modelManager.isInstalled(it) } != true } ->
+                activateModel(entry.id)
             else -> showToast("${entry.name} is ready")
         }
     }
 
-    private fun activateModel(id: String) {
+    private fun activateModel(id: String, backupOn: Boolean = false) {
         val g = graph ?: return showToast("Mine is still starting up")
         val e = com.anchor.core.voice.ModelCatalog.byId(id) ?: return
         if (!g.modelManager.isInstalled(e)) return showToast("Download it first")
         if (e.embed != null) {
             viewModelScope.launch(Dispatchers.IO) {
-                if (!g.activateEmbedder(id)) return@launch showToast("${e.name} wouldn't load on this phone")
+                if (!g.activateEmbedder(id)) {
+                    val why = g.embedder.lastError ?: "${e.name} wouldn't load on this phone"
+                    engine(UiAction.SetPref("ui.models.embedder_error", why))
+                    return@launch showToast(why)
+                }
                 engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER, id))
+                engine(UiAction.SetPref("ui.models.embedder_error", ""))
                 showToast("Using ${e.name} — re-indexing your memory…")
-                runCatching { g.reindexEmbeddings() }
-                    .onSuccess { showToast("Search memory re-indexed with ${e.name}") }
+                runCatching { g.startReindex().join() }
+                    .onSuccess {
+                        val err = g.embedder.lastError
+                        if (g.embedder.activeId != id && err != null) {
+                            engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER, ""))
+                            engine(UiAction.SetPref("ui.models.embedder_error", err))
+                            showToast(err)
+                        } else showToast("Search memory re-indexed with ${e.name}")
+                    }
                     .onFailure { showToast("Re-indexing stopped: ${it.message ?: "unknown error"}") }
                 g.modelManager.refresh(activeEmbedder = id, activeTts = _state.value.engine.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS])
             }
+        } else if (e.kind == com.anchor.core.voice.ModelAssetKind.LLM) {
+            viewModelScope.launch(Dispatchers.IO) {
+                engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_LLM, id))
+                com.anchor.mine.provider.OnDeviceModels.setActive(app, id)
+                mirroredLlm = id
+                // The next backup reply loads the new model; free the old one now.
+                com.anchor.mine.provider.AndroidOnDeviceLlmEngine.release()
+                g.modelManager.refresh(activeEmbedder = g.embedder.activeId, activeTts = _state.value.engine.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS])
+                showToast(
+                    if (backupOn || _state.value.engine.onDeviceFallbackEnabled) "${e.name} is now Mine's on-device backup"
+                    else "${e.name} is ready. Turn on “On-device model” to use it as a backup."
+                )
+            }
         } else if (e.kind == com.anchor.core.voice.ModelAssetKind.TTS) {
             engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS, id))
+            if (com.anchor.mine.voice.SherpaVoiceEngine.preferredTts == com.anchor.mine.voice.woof.WoofTts.ID && id != com.anchor.mine.voice.woof.WoofTts.ID) {
+                com.anchor.mine.voice.woof.WoofTts.release()
+            }
             com.anchor.mine.voice.SherpaVoiceEngine.preferredTts = id
-            com.anchor.mine.voice.SherpaVoiceEngine.reload()
+            com.anchor.mine.voice.SherpaVoiceEngine.reload(app)
+            if (id == com.anchor.mine.voice.woof.WoofTts.ID) com.anchor.mine.voice.woof.WoofTts.prewarm(app)
             g.modelManager.refresh(activeEmbedder = g.embedder.activeId, activeTts = id)
             showToast("${e.name} is now Mine's voice")
+        }
+    }
+
+    /** Receipts on a message in today's chat or the day being viewed. */
+    private fun receiptsOf(state: MineUiState, messageId: String): List<DeterministicReceipt> =
+        (state.todayMessages.firstOrNull { it.id == messageId } ?: state.pastDayMessages.values.asSequence().flatten().firstOrNull { it.id == messageId })
+            ?.receipts.orEmpty()
+
+    @Volatile private var voicePrewarmed = false
+
+    /** Last on-device model id written to the engine's mirror (null = not synced yet). */
+    @Volatile private var mirroredLlm: String? = null
+
+    /** A Wi-Fi save that waited for the location permission dialog. */
+    @Volatile private var pendingWifiAdd: Pair<String, String>? = null
+
+    private fun addCurrentWifi(kind: String, label: String) {
+        if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            pendingWifiAdd = kind to label
+            _permissionRequests.tryEmit(Manifest.permission.ACCESS_FINE_LOCATION)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val csm = (app as? MineApp)?.contextSensingManager
+            val problem = csm?.addCurrentWifi(kind, label) ?: "Place sensing isn't ready yet. Try again in a moment."
+            refreshPlaces()
+            showToast(problem ?: "Saved ${platform.value.wifiNow ?: "this Wi-Fi"} to ${label.ifBlank { com.anchor.core.sensing.WifiNetworks.tagLabel(kind) }}")
+        }
+    }
+
+    /** Re-reads saved places and the current network for the Places screen. */
+    private suspend fun refreshPlaces() {
+        val mineApp = app as? MineApp ?: return
+        val storage = graph?.storage ?: return
+        val pairs = runCatching { storage.getPlaceSignals() }.getOrDefault(emptyList())
+        val bare = runCatching { storage.getPlaces() }.getOrDefault(emptyList())
+        val places = bare.map { p ->
+            val nets = com.anchor.core.sensing.WifiNetworks.parse(pairs.firstOrNull { it.first.id == p.id }?.second?.wifiJson)
+            PlaceUi(p.id, p.kind, p.label, nets.map { WifiNetworkUi(it.ssid, it.bssid, it.display) })
+        }.sortedBy { p -> com.anchor.core.sensing.WifiNetworks.TAGS.indexOf(p.kind).let { if (it < 0) 99 else it } }
+        val reading = mineApp.contextSensingManager?.readWifi()
+            ?: com.anchor.mine.sensing.WifiReader.read(app)
+        val connected = reading as? com.anchor.mine.sensing.WifiReader.Reading.Connected
+        val owner = connected?.let { c ->
+            pairs.firstOrNull { (_, sig) -> com.anchor.core.sensing.WifiNetworks.matches(com.anchor.core.sensing.WifiNetworks.parse(sig.wifiJson), c.ssid, c.bssid) }?.first?.id
+        }
+        platform.update {
+            it.copy(
+                places = places,
+                wifiNow = connected?.label,
+                wifiProblem = com.anchor.mine.sensing.WifiReader.problem(reading),
+                locationGranted = granted(Manifest.permission.ACCESS_FINE_LOCATION),
+                wifiNowPlaceId = owner,
+            )
         }
     }
 
@@ -940,3 +1190,12 @@ fun <T> mineSelect(selector: (MineUiState) -> T): T {
 
 @Composable
 fun mineDispatch(): (MineAction) -> Unit = LocalMine.current.dispatch
+
+/** The live extras folded into [PlatformSnapshot] (one value so `combine` stays typed). */
+private data class PlatformExtras(
+    val pipeline: com.anchor.mine.ambient.AmbientStatusBus.Pipeline,
+    val enrollment: EnrollmentUi,
+    val models: Map<String, ModelUi>,
+    val reindex: ReindexUi?,
+    val voiceCheck: VoiceCheckUi,
+)

@@ -52,7 +52,9 @@ fun MineTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> 
     val selection = remember(palette) {
         TextSelectionColors(handleColor = palette.accent, backgroundColor = palette.accent.copy(alpha = 0.3f))
     }
-    SideEffect { MineFx.blurEnabled = !lowPower }
+    // Same visuals in battery saver (the user asked for no downgraded shaders). Blur and shader
+    // effects stay on; the cost is kept down by drawing effects in the draw phase only.
+    SideEffect { MineFx.blurEnabled = true }
     CompositionLocalProvider(
         LocalReducedMotion provides reduced,
         LocalLowPower provides lowPower,

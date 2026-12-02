@@ -87,7 +87,8 @@ fun S42VoiceEnrollment() {
 
     LaunchedEffect(Unit) { if (en.phase == "idle" && en.clips.isEmpty()) dispatch(MineAction.EnrollReset) }
 
-    fun next() = dispatch(MineAction.Navigate(if (onboarding) ScreenId.S10 else ScreenId.S36))
+    val fast = mineSelect { it.onboardingFastPath }
+    fun next() = dispatch(MineAction.Navigate(when { !onboarding -> ScreenId.S36; fast -> ScreenId.S13; else -> ScreenId.S10 }))
 
     SettingsPage(
         "Teach Mine your voice",
@@ -201,9 +202,130 @@ fun S42VoiceEnrollment() {
             Spacer(Modifier.height(8.dp))
             CapsuleButton("Skip for now", primary = false) { next() }
         }
+        val enrolled = mineSelect { it.engine.voiceprintEnrolled }
+        if (en.saved || (enrolled && !recording && !analysing && en.clips.isEmpty())) {
+            VoiceCheckSection()
+            VoiceInConversationSection(p.speakerModelInstalled)
+        }
         SectionFooter("Recordings stay in memory only and are discarded after each clip. Only your averaged voiceprint is saved, encrypted on this phone, and it is never exported or sent anywhere.")
     }
 }
+
+/**
+ * "Check it's you": say any sentence and see whether Mine recognises it, against the same
+ * thresholds listening uses. "Let someone else try" checks the other side: their voice
+ * should not match.
+ */
+@Composable
+private fun VoiceCheckSection() {
+    val dispatch = mineDispatch()
+    val vc = mineSelect { it.platform.voiceCheck }
+    val recording = vc.phase == "recording"
+    val analysing = vc.phase == "analysing"
+    Section("Check it's you", footer = "Nothing is saved: each try is scored in memory and thrown away.") {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Txt(
+                when {
+                    recording && vc.other -> "Listening to the other voice\u2026 any sentence."
+                    recording -> "Listening\u2026 say any sentence, like you normally talk."
+                    analysing -> "Comparing with your voiceprint\u2026"
+                    vc.last != null -> vc.last.title
+                    else -> "Say anything and see if Mine knows it's you."
+                },
+                MineType.Callout.w(600), Mine.Ink1,
+            )
+            if (recording) {
+                val lvl by androidx.compose.animation.core.animateFloatAsState(vc.level, androidx.compose.animation.core.tween(90), label = "vcLevel")
+                Box(Modifier.fillMaxWidth().height(4.dp).background(Mine.Ink1.copy(alpha = 0.08f), CircleShape)) {
+                    Box(Modifier.fillMaxWidth(lvl.coerceIn(0.02f, 1f)).height(4.dp).background(Mine.Accent, CircleShape))
+                }
+            }
+            vc.last?.takeIf { it.counted && !recording }?.let { t -> MatchMeter(t.score, vc.tLo, vc.tHi, t.other) }
+            vc.advice?.takeIf { !recording && !analysing }?.let { Txt(it, MineType.Footnote, Mine.Ink3) }
+            vc.problem?.let { Txt(it, MineType.Footnote, Mine.Urgent) }
+            if (vc.tries.isNotEmpty() && !recording) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    vc.tries.forEach { t ->
+                        val c = when {
+                            !t.counted -> Mine.Surface3
+                            t.other -> if (t.verdict == "not_you") Mine.Settled else Mine.Urgent
+                            else -> if (t.verdict == "not_you") Mine.Urgent else Mine.Settled
+                        }
+                        Box(Modifier.size(if (t.other) 8.dp else 10.dp).background(c, CircleShape))
+                    }
+                    Txt("${vc.tries.count { !it.other }} yours \u00B7 ${vc.tries.count { it.other }} other", MineType.Caption, Mine.Ink3, Modifier.padding(start = 4.dp))
+                }
+            }
+            vc.summary?.let { Txt(it, MineType.Footnote.w(600), Mine.Ink2) }
+            if (vc.needsReenrol) {
+                CapsuleButton("Record my voice again", primary = false) { dispatch(MineAction.EnrollReset) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CapsuleButton(
+                    if (recording && !vc.other) "Stop" else "Try my voice",
+                    Modifier.weight(1f), busy = analysing, enabled = !(recording && vc.other),
+                ) { if (recording) dispatch(MineAction.VoiceCheckStop) else dispatch(MineAction.VoiceCheckRecord(other = false)) }
+                CapsuleButton(
+                    if (recording && vc.other) "Stop" else "Someone else",
+                    Modifier.weight(1f), primary = false, busy = analysing, enabled = !(recording && !vc.other),
+                ) { if (recording) dispatch(MineAction.VoiceCheckStop) else dispatch(MineAction.VoiceCheckRecord(other = true)) }
+            }
+        }
+    }
+}
+
+/** How close a try came: a track with the "probably" and "that's you" marks, and where it landed. */
+@Composable
+private fun MatchMeter(score: Float, tLo: Float, tHi: Float, other: Boolean) {
+    // Similarities that matter sit between about 0.2 and 1.0; map that range onto the track.
+    fun pos(v: Float) = ((v - 0.2f) / 0.8f).coerceIn(0f, 1f)
+    val target = pos(score)
+    val shown = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(score) { shown.animateTo(target, androidx.compose.animation.core.tween(620, easing = com.mine.companion.ui.theme.MineMotion.EaseOutQuint)) }
+    val good = if (other) score < tLo else score >= tLo
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(14.dp)) {
+            val w = maxWidth
+            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).background(Mine.Ink1.copy(alpha = 0.08f), CircleShape))
+            Box(
+                Modifier.align(Alignment.CenterStart).fillMaxWidth(shown.value.coerceAtLeast(0.02f)).height(4.dp)
+                    .background(if (good) Mine.Settled else Mine.Urgent, CircleShape),
+            )
+            listOf(tLo, tHi).forEach { t ->
+                Box(Modifier.align(Alignment.CenterStart).padding(start = w * pos(t)).size(width = 2.dp, height = 14.dp).background(Mine.Ink3.copy(alpha = 0.6f), CircleShape))
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Txt("Match ${(score * 100).toInt()}%", MineType.Caption.w(600), if (good) Mine.Settled else Mine.Urgent)
+            Txt("probably ${(tLo * 100).toInt()} \u00B7 sure ${(tHi * 100).toInt()}", MineType.Caption, Mine.Ink3)
+        }
+    }
+}
+
+/**
+ * Ambient listening always checks the voice. This turns the same check on for voice
+ * conversations, so a TV or someone nearby can't talk to Mine as you.
+ */
+@Composable
+private fun VoiceInConversationSection(speakerModel: Boolean) {
+    val dispatch = mineDispatch()
+    val on = mineSelect { it.engine.profile.prefs[KEY_VERIFY_SPEAKER] == "1" }
+    Section(
+        "In voice conversations",
+        footer = buildString {
+            append("Ambient listening always uses your voiceprint. With this on, voice chat only answers you: other voices are ignored, and short replies like \u201Cyes\u201D always get through. ")
+            append("Works with Mine's offline speech model; Android's own recogniser doesn't share the audio.")
+            if (!speakerModel) append(" Install the speaker model in Models for this to be reliable.")
+        },
+    ) {
+        SwitchRow("Only respond to my voice", if (on) "Other voices are ignored" else "Anyone's voice is answered", on, divider = false) {
+            dispatch(MineAction.Engine(UiAction.SetPref(KEY_VERIFY_SPEAKER, if (it) "1" else "0")))
+        }
+    }
+}
+
+/** Setting: voice conversations check the speaker against the voiceprint. */
+internal const val KEY_VERIFY_SPEAKER = "voice.verify_speaker"
 
 /* ============================ S43 What Mine can read ============================ */
 
@@ -223,6 +345,9 @@ fun S43NotificationSources() {
     val shown = all.filter { q.isBlank() || it.second.contains(q.trim(), ignoreCase = true) }
 
     SettingsPage("What Mine can read", "Choose, app by app, which notifications Mine may read aloud while it listens.") {
+        if (s.independent) Section(footer = "“Without listening” is on: only apps set to Read are read, into your Inbox. Everything else is ignored.") {
+            GroupRow("Reading ${s.allowedPackages.size} app${if (s.allowedPackages.size == 1) "" else "s"}", divider = false)
+        }
         Section("Which apps", footer = when (s.scope) {
             AppScope.MESSAGES -> "Chats and missed calls from any app, plus apps you set to Always read."
             AppScope.ALL -> "Every app's normal and urgent notifications, except muted apps."
@@ -262,7 +387,7 @@ fun S43NotificationSources() {
                 val effective = when {
                     state == "Muted" -> "Never read"
                     state == "Always read" -> "Read"
-                    s.scope == AppScope.ALLOWLIST -> "Not read"
+                    s.scope == AppScope.ALLOWLIST || s.independent -> "Not read"
                     s.scope == AppScope.MESSAGES -> "Chats only"
                     else -> "Read"
                 }
@@ -295,7 +420,7 @@ fun S43NotificationSources() {
                 )
             }
         }
-        SectionFooter("Mine reads only while ambient listening is on, and only with Android's notification access. Nothing it reads is stored: the “Heard” list lives in memory until you close the app.")
+        SectionFooter("Mine reads only with Android's notification access, and only while ambient listening is on unless “Without listening” is set. Nothing it reads is stored: the “Heard” list lives in memory until you close the app. Suggestions wait in your Inbox.")
     }
 }
 
@@ -319,12 +444,117 @@ fun S44Models() {
         }
         ModelGroup("Search memory (embeddings)", "The model that finds things by meaning. Switching re-indexes your memory on the phone.",
             ModelCatalog.ALL.filter { it.kind == ModelAssetKind.EMBED }, models, activeEmbedder, dispatch)
+        val reindex = mineSelect { it.platform.reindex }
+        if (reindex != null) ReindexBar(reindex)
+        prefs["ui.models.embedder_error"]?.takeIf { it.isNotBlank() }?.let {
+            Txt(it, MineType.Caption, Mine.Urgent, Modifier.padding(horizontal = 32.dp))
+        }
         ModelGroup("Voice (text to speech)", "Mine's spoken voice. Android's voice is used when none is installed.",
             ModelCatalog.ALL.filter { it.kind == ModelAssetKind.TTS }, models, activeTts, dispatch)
         ModelGroup("Listening & speech", "Needed for private voice chat, ambient listening and knowing your voice.",
             ModelCatalog.ALL.filter { it.kind == ModelAssetKind.VAD || it.kind == ModelAssetKind.SPEAKER || it.kind == ModelAssetKind.STT }, models, null, dispatch)
+        Section("Chat") {
+            val active = prefs[ModelCatalog.KEY_ACTIVE_LLM]?.let { ModelCatalog.byId(it) }?.takeIf { models[it.id]?.state == "ready" }
+            NavRow("On-device AI", active?.name ?: "Download a backup model", divider = false) { dispatch(MineAction.Navigate(ScreenId.S39)) }
+        }
     }
 }
+
+/** A slim, softly animated bar while search memory is being re-indexed for a new model. */
+@Composable
+private fun ReindexBar(r: com.mine.companion.store.ReindexUi) {
+    val shown by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = r.fraction,
+        animationSpec = androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "reindex",
+    )
+    androidx.compose.foundation.layout.Column(
+        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 4.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+    ) {
+        Txt("Re-indexing your memory \u00B7 ${r.done} of ${r.total}", MineType.Caption, Mine.Ink3)
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxWidth().height(3.dp)
+                .background(Mine.Ink1.copy(alpha = 0.08f), androidx.compose.foundation.shape.CircleShape),
+        ) {
+            androidx.compose.foundation.layout.Box(
+                Modifier.fillMaxWidth(shown).height(3.dp)
+                    .background(Mine.Ink1.copy(alpha = 0.72f), androidx.compose.foundation.shape.CircleShape),
+            )
+        }
+        Txt("Search uses keywords for anything not done yet. This keeps going if you leave.", MineType.Caption, Mine.Ink3.copy(alpha = 0.8f))
+    }
+}
+
+/**
+ * The on-device chat models (S39): download, use as the backup, delete. Sizes, licences and
+ * warnings are shown before anything is downloaded; nothing downloads on its own.
+ */
+@Composable
+internal fun OnDeviceModelSection(backupOn: Boolean) {
+    val dispatch = mineDispatch()
+    val models = mineSelect { it.platform.models }
+    val prefs = mineSelect { it.engine.profile.prefs }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val ramGb = remember { com.anchor.mine.provider.OnDeviceModels.deviceRamGb(context) }
+    // Re-read free space whenever a download or delete changes what's on disk.
+    val onDisk = models.values.sumOf { it.bytesOnDisk }
+    val freeBytes = remember(onDisk) { runCatching { context.filesDir.usableSpace }.getOrDefault(0L) }
+    val entries = ModelCatalog.ALL.filter { it.kind == ModelAssetKind.LLM }
+    val activeId = prefs[ModelCatalog.KEY_ACTIVE_LLM]?.takeIf { id -> models[id]?.state == "ready" }
+        ?: entries.firstOrNull { models[it.id]?.state == "ready" }?.id
+    val mobile = prefs[ModelCatalog.KEY_ALLOW_MOBILE_DATA] == "1"
+    val footer = buildString {
+        append(if (mobile) "Downloads may use mobile data. " else "Downloads wait for Wi-Fi (change this in Models). ")
+        append("Each file is checked against its published SHA-256.")
+        if (freeBytes > 0) append(" ${gbLabel(freeBytes)} free on this phone.")
+    }
+    Section("Models for this phone", footer = footer) {
+        entries.forEachIndexed { i, e ->
+            val m = models[e.id] ?: com.mine.companion.store.ModelUi()
+            val spec = e.llm
+            val isActive = activeId == e.id
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Txt(e.name, MineType.Callout.w(600), Mine.Ink1, Modifier.weight(1f))
+                    if (e.recommended && e.runnable) Txt("Recommended", MineType.Caption.w(600), Mine.Settled)
+                    if (isActive && m.state == "ready") Txt(if (backupOn) "Backup" else "Chosen", MineType.Caption.w(600), Mine.Accent)
+                }
+                Txt(e.summary, MineType.Footnote, Mine.Ink2)
+                if (e.approxBytes > 0) Txt("${gbLabel(e.approxBytes)} · ${e.license}", MineType.Caption, Mine.Ink3)
+                if (e.runnable) {
+                    e.note?.let { Txt(it, MineType.Caption, Mine.Accent) }
+                    if (spec != null && ramGb != null && ramGb < spec.recommendedRamGb) {
+                        Txt("This phone has about $ramGb GB of RAM; this model wants ${spec.recommendedRamGb} GB or more. Expect slow replies, and Android may stop it mid-reply.", MineType.Caption, Mine.Accent)
+                    }
+                    if (m.state != "ready" && freeBytes > 0 && e.approxBytes + 300_000_000 > freeBytes) {
+                        Txt("Needs about ${gbLabel(e.approxBytes + 300_000_000)} free; there's ${gbLabel(freeBytes)}.", MineType.Caption, Mine.Urgent)
+                    }
+                } else e.note?.let { Txt(it, MineType.Caption, Mine.Ink3) }
+                m.error?.takeIf { m.state == "failed" }?.let { Txt(it, MineType.Caption, Mine.Urgent) }
+                if (m.state == "downloading") {
+                    Box(Modifier.fillMaxWidth().height(4.dp).background(Mine.Surface3, CircleShape)) {
+                        Box(Modifier.fillMaxWidth(m.progress.coerceIn(0.02f, 1f)).height(4.dp).background(Mine.Accent, CircleShape))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when {
+                        !e.runnable -> Txt(e.unavailableLabel, MineType.Caption.w(600), Mine.Ink3)
+                        m.state == "downloading" -> SmallPill("Cancel ${(m.progress * 100).toInt()}%") { dispatch(MineAction.CancelModel(e.id)) }
+                        m.state == "ready" -> {
+                            if (!(isActive && backupOn)) SmallPill("Use as backup", primary = true) { dispatch(MineAction.UseOnDeviceModel(e.id)) }
+                            SmallPill("Delete · ${gbLabel(m.bytesOnDisk)}") { dispatch(MineAction.DeleteModel(e.id)) }
+                        }
+                        else -> SmallPill(if (m.state == "failed") "Try again" else "Download · ${gbLabel(e.approxBytes)}", primary = true) { dispatch(MineAction.DownloadModel(e.id)) }
+                    }
+                }
+            }
+            if (i < entries.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(Mine.Hairline))
+        }
+    }
+}
+
+private fun gbLabel(bytes: Long): String = if (bytes >= 1_000_000_000) "%.1f GB".format(bytes / 1e9) else mb(bytes)
 
 @Composable
 private fun ModelGroup(
@@ -350,7 +580,15 @@ private fun ModelGroup(
                 Txt("${mb(e.approxBytes)} · ${e.license}", MineType.Caption, Mine.Ink3)
                 val note = e.note
                 if (!e.runnable && note != null) Txt(note, MineType.Caption, Mine.Accent)
-                e.attribution?.let { Txt(it, MineType.Caption.w(500), Mine.Ink3) }
+                e.attribution?.let { credit ->
+                    val url = e.attributionUrl
+                    if (url != null) {
+                        val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                        Txt("$credit · ${url.removePrefix("https://")}", MineType.Caption.w(500), Mine.Accent,
+                            Modifier.tap { runCatching { uri.openUri(url) } })
+                    } else Txt(credit, MineType.Caption.w(500), Mine.Ink3)
+                }
+                if (e.id == com.anchor.mine.voice.woof.WoofTts.ID && m.state == "ready") WoofVoicePicker(isActive, dispatch)
                 m.error?.takeIf { m.state == "failed" }?.let { Txt(it, MineType.Caption, Mine.Urgent) }
                 if (m.state == "downloading") {
                     Box(Modifier.fillMaxWidth().height(4.dp).background(Mine.Surface3, CircleShape)) {
@@ -372,6 +610,54 @@ private fun ModelGroup(
             if (i < entries.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(Mine.Hairline))
         }
     }
+}
+
+/**
+ * Phase 8: "request reasoning" for one model. Shown only for NIM Nemotron models Mine knows how
+ * to switch; Default sends the request untouched.
+ */
+@Composable
+internal fun ReasoningPicker(model: String) {
+    val style = remember(model) { com.anchor.core.provider.ReasoningControl.styleFor(model) }
+    if (style == com.anchor.core.provider.ReasoningControl.Style.NONE || model.isBlank()) return
+    val dispatch = mineDispatch()
+    val key = com.anchor.core.provider.ReasoningControl.key(model)
+    val stored = com.anchor.core.provider.ReasoningControl.Mode.fromWire(mineSelect { it.engine.profile.prefs[key] })
+    // A model that isn't saved yet isn't read back, so keep the tap locally too.
+    var current by remember(key, stored) { mutableStateOf(stored) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Txt("Thinking", MineType.Callout.w(600), Mine.Ink1, Modifier.weight(1f))
+            listOf(
+                com.anchor.core.provider.ReasoningControl.Mode.DEFAULT to "Default",
+                com.anchor.core.provider.ReasoningControl.Mode.ON to "On",
+                com.anchor.core.provider.ReasoningControl.Mode.OFF to "Off",
+            ).forEach { (mode, label) ->
+                SmallPill(label, primary = current == mode) { current = mode; dispatch(MineAction.Engine(UiAction.SetPref(key, mode.wire))) }
+            }
+        }
+        Txt(
+            when (current) {
+                com.anchor.core.provider.ReasoningControl.Mode.ON -> "Asks this model to reason first: better on hard questions, slower, and uses more tokens."
+                com.anchor.core.provider.ReasoningControl.Mode.OFF -> "Asks this model to answer straight away: faster and cheaper."
+                else -> "The model decides. Applies to chat replies only; background work is left as is."
+            },
+            MineType.Caption, Mine.Ink3,
+        )
+    }
+}
+
+/** Juno or Mira; shown once Woof is downloaded. */
+@Composable
+private fun WoofVoicePicker(active: Boolean, dispatch: (MineAction) -> Unit) {
+    val chosen = mineSelect { it.engine.profile.prefs[ModelCatalog.KEY_WOOF_VOICE] }?.ifBlank { null } ?: "juno"
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Txt("Voice", MineType.Caption.w(600), Mine.Ink3)
+        com.anchor.mine.voice.woof.WoofTts.VOICES.forEach { (id, label) ->
+            SmallPill(label, primary = chosen == id) { dispatch(MineAction.Engine(UiAction.SetPref(ModelCatalog.KEY_WOOF_VOICE, id))) }
+        }
+    }
+    if (active) com.anchor.mine.voice.woof.WoofTts.lastError?.let { Txt("Woof couldn't load, so Mine is using another voice: $it", MineType.Caption, Mine.Urgent) }
 }
 
 @Composable

@@ -51,10 +51,29 @@ class MainActivity : ComponentActivity() {
     private val store: MineStore by viewModels()
     private var lastPauseAt = 0L
     private var pendingPermission: String? = null
+    /** Requests waiting for the one on screen; the old code silently dropped them. */
+    private val permissionQueue = ArrayDeque<String>()
 
-    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        pendingPermission?.let { store.onPermissionResult(it, granted) }
+    // Multiple: Android 12+ ignores a precise-location request that doesn't also ask for
+    // approximate location, which is why "Use this Wi-Fi" could never see the network name.
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        pendingPermission?.let { p -> store.onPermissionResult(p, result[p] == true || checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
         pendingPermission = null
+        launchNextPermission()
+    }
+
+    private fun launchNextPermission() {
+        while (pendingPermission == null && permissionQueue.isNotEmpty()) {
+            val p = permissionQueue.removeFirst()
+            if (checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                store.onPermissionResult(p, true)
+                continue
+            }
+            pendingPermission = p
+            val group = if (p == android.Manifest.permission.ACCESS_FINE_LOCATION)
+                arrayOf(p, android.Manifest.permission.ACCESS_COARSE_LOCATION) else arrayOf(p)
+            permissionLauncher.launch(group)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -90,10 +109,8 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     store.permissionRequests.collect { p ->
-                        if (pendingPermission == null) {
-                            pendingPermission = p
-                            permissionLauncher.launch(p)
-                        }
+                        if (p != pendingPermission && p !in permissionQueue) permissionQueue.addLast(p)
+                        launchNextPermission()
                     }
                 }
                 launch {

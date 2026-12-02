@@ -173,13 +173,14 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
         // rowid breaks a ts_utc tie: two captures stored in the same millisecond would otherwise
         // come back in an arbitrary order, and QuickCapture.pending() reads this order as the
         // timeline it answers captures against.
-        dbHelper.readableDatabase.query("SELECT id, role, content, day_key, ts_utc, attrs FROM raw_message ORDER BY ts_utc DESC, rowid DESC LIMIT ?", arrayOf(limit)).use {
+        dbHelper.readableDatabase.query("SELECT id, role, content, day_key, ts_utc, attrs, client_msg_id FROM raw_message ORDER BY ts_utc DESC, rowid DESC LIMIT ?", arrayOf(limit)).use {
             while (it.moveToNext()) {
                 val content = if (it.isNull(2)) null else it.getString(2)
                 val dayKey = if (it.isNull(3)) null else it.getString(3)
                 val tsUtc = if (it.isNull(4)) 0L else it.getLong(4)
                 val attrs = if (it.isNull(5)) null else it.getString(5)
-                list.add(ChatMessage(it.getString(0), it.getString(1), content, dayKey, tsUtc, attrs))
+                val cause = if (it.isNull(6)) null else it.getString(6)
+                list.add(ChatMessage(it.getString(0), it.getString(1), content, dayKey, tsUtc, attrs, cause))
             }
         }
         list.reversed()
@@ -236,7 +237,7 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
     }
 
     private companion object {
-        const val NODE_COLS = "id, type, title, status, due_at, created_at, updated_at, closed_at, priority, severity, attrs, local_only, recurrence_rule, streak_current, streak_best, last_completed_at, origin, original_due_at, due_history_json, slip_count, context_trigger, fallback_fire_at"
+        const val NODE_COLS = "id, type, title, status, due_at, created_at, updated_at, closed_at, priority, severity, attrs, local_only, recurrence_rule, streak_current, streak_best, last_completed_at, origin, original_due_at, due_history_json, slip_count, context_trigger, fallback_fire_at, body, source"
         const val REMINDER_COLS = "id, text, fire_at, node_id, tier, rrule, iteration"
         const val OUTBOX_COLUMNS =
             "id, job_type, priority, payload_json, idem_key, status, attempts, next_try_at, deadline_at, " +
@@ -305,6 +306,8 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
                 val slipCount = if (it.columnCount > 19 && !it.isNull(19)) it.getInt(19) else 0
                 val contextTrigger = if (it.columnCount > 20 && !it.isNull(20)) it.getString(20) else null
                 val fallbackFireAt = if (it.columnCount > 21 && !it.isNull(21)) it.getLong(21) else null
+                val body = if (it.columnCount > 22 && !it.isNull(22)) it.getString(22) else null
+                val source = if (it.columnCount > 23 && !it.isNull(23)) it.getString(23) else null
                 list.add(Node(
                     id = id,
                     type = type,
@@ -327,7 +330,9 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
                     dueHistoryJson = dueHistoryJson,
                     slipCount = slipCount,
                     contextTrigger = contextTrigger,
-                    fallbackFireAt = fallbackFireAt
+                    fallbackFireAt = fallbackFireAt,
+                    body = body,
+                    source = source
                 ))
             }
         }
@@ -386,7 +391,7 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
     override suspend fun getRankedCandidates(now: Long, staleCutoffMs: Long, perTierLimit: Int): List<Node> = withIoDb {
         val cutoff = now - staleCutoffMs
         val nonStaleCond = "((due_at IS NOT NULL AND due_at > CAST(? AS INTEGER)) OR created_at = 0 OR (CASE WHEN updated_at > created_at THEN updated_at ELSE created_at END) >= CAST(? AS INTEGER))"
-        val activeCond = "(status = 'active' OR status = 'in_progress' OR status = 'paused') AND (local_only IS NULL OR local_only = 0) AND $nonStaleCond"
+        val activeCond = "(status = 'active' OR status = 'in_progress' OR status = 'paused') AND (local_only IS NULL OR local_only = 0) AND (type IS NULL OR type NOT IN ('person', 'place')) AND $nonStaleCond"
         val cols = NODE_COLS
 
         // Tier 1: Overdue (< now)
@@ -427,7 +432,7 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
     override suspend fun getActiveNodeCounts(now: Long, staleCutoffMs: Long, includeLocalOnly: Boolean): NodeCounts = withIoDb {
         val cutoff = now - staleCutoffMs
         val localFilter = if (includeLocalOnly) "" else "AND (local_only IS NULL OR local_only = 0) "
-        val sql = "SELECT COUNT(*), COUNT(CASE WHEN due_at IS NOT NULL AND due_at < CAST(? AS INTEGER) THEN 1 END) FROM node WHERE (status = 'active' OR status = 'in_progress' OR status = 'paused') $localFilter AND ((due_at IS NOT NULL AND due_at > CAST(? AS INTEGER)) OR created_at = 0 OR (CASE WHEN updated_at > created_at THEN updated_at ELSE created_at END) >= CAST(? AS INTEGER))"
+        val sql = "SELECT COUNT(*), COUNT(CASE WHEN due_at IS NOT NULL AND due_at < CAST(? AS INTEGER) THEN 1 END) FROM node WHERE (status = 'active' OR status = 'in_progress' OR status = 'paused') $localFilter AND (type IS NULL OR type NOT IN ('person', 'place')) AND ((due_at IS NOT NULL AND due_at > CAST(? AS INTEGER)) OR created_at = 0 OR (CASE WHEN updated_at > created_at THEN updated_at ELSE created_at END) >= CAST(? AS INTEGER))"
         dbHelper.readableDatabase.query(sql, arrayOf(now.toString(), now.toString(), cutoff.toString())).use {
             if (it.moveToFirst()) {
                 NodeCounts(it.getInt(0), it.getInt(1))
@@ -440,7 +445,7 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
     override suspend fun getStaleNodes(now: Long, cutoffMs: Long, includeLocalOnly: Boolean): List<Node> = withIoDb {
         val cutoff = now - cutoffMs
         val localFilter = if (includeLocalOnly) "" else "AND (local_only IS NULL OR local_only = 0) "
-        val sql = "SELECT $NODE_COLS FROM node WHERE (status = 'active' OR status = 'in_progress' OR status = 'paused') $localFilter AND (created_at > 0 OR updated_at > 0) AND (CASE WHEN updated_at > created_at THEN updated_at ELSE created_at END) < CAST(? AS INTEGER) AND (due_at IS NULL OR due_at <= CAST(? AS INTEGER)) ORDER BY created_at DESC"
+        val sql = "SELECT $NODE_COLS FROM node WHERE (status = 'active' OR status = 'in_progress' OR status = 'paused') $localFilter AND (type IS NULL OR type NOT IN ('person', 'place')) AND (created_at > 0 OR updated_at > 0) AND (CASE WHEN updated_at > created_at THEN updated_at ELSE created_at END) < CAST(? AS INTEGER) AND (due_at IS NULL OR due_at <= CAST(? AS INTEGER)) ORDER BY created_at DESC"
         queryNodes(sql, arrayOf(cutoff.toString(), now.toString()))
     }
 
@@ -603,13 +608,15 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
     override suspend fun getUrgentNodes(includeLocalOnly: Boolean): List<Node> = withIoDb {
         val localFilter = if (includeLocalOnly) "" else "AND (local_only IS NULL OR local_only = 0) "
         // ORDER BY due_at IS NULL ensures nulls drop to the bottom in standard SQLite
-        queryNodes("SELECT $NODE_COLS FROM node WHERE status IN ('active', 'in_progress') $localFilter ORDER BY due_at IS NULL, due_at ASC LIMIT 3", emptyArray())
+        queryNodes("SELECT $NODE_COLS FROM node WHERE status IN ('active', 'in_progress') $localFilter AND (type IS NULL OR type NOT IN ('person', 'place')) ORDER BY due_at IS NULL, due_at ASC LIMIT 3", emptyArray())
     }
 
     // P1-D 20 (D-121): Home queries. Ranking itself is code-side via rankHomeNodes (D-121).
     override suspend fun getHomePriorityList(now: Long, limit: Int): List<Node> = withIoDb {
         val cutoff = now - 30L * 24 * 3600 * 1000L
-        val sql = "SELECT $NODE_COLS FROM node WHERE (status = 'active' OR status = 'in_progress' OR status = 'paused') AND (local_only IS NULL OR local_only = 0) AND ((due_at IS NOT NULL AND due_at > CAST(? AS INTEGER)) OR created_at = 0 OR (CASE WHEN updated_at > created_at THEN updated_at ELSE created_at END) >= CAST(? AS INTEGER)) LIMIT 50"
+        // Home is this phone's own screen: "on this phone only" items belong on it (audit bug 3;
+        // pinned by AuditRemediationPhase1Test / P1D20HomeAndTimelineTest). They are only kept out of AI context.
+        val sql = "SELECT $NODE_COLS FROM node WHERE (status = 'active' OR status = 'in_progress' OR status = 'paused') AND (type IS NULL OR type NOT IN ('person', 'place')) AND ((due_at IS NOT NULL AND due_at > CAST(? AS INTEGER)) OR created_at = 0 OR (CASE WHEN updated_at > created_at THEN updated_at ELSE created_at END) >= CAST(? AS INTEGER)) LIMIT 50"
         val fresh = queryNodes(sql, arrayOf(now.toString(), cutoff.toString()))
         // Cap the candidate pool before code-side ranking (parity with SharedFakeStorage).
         com.anchor.core.storage.rankHomeNodes(fresh, now).take(limit)
@@ -775,6 +782,109 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
         list.reversed()
     }
 
+    override suspend fun getAllEdges(limit: Int): List<Edge> = withIoDb {
+        val list = mutableListOf<Edge>()
+        dbHelper.readableDatabase.query(
+            "SELECT id, src_id, dst_id, dst_kind, type, weight, source, origin, source_msg_ids, attrs, hlc, created_at, updated_at, deleted_at FROM edge WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ?",
+            arrayOf<Any?>(limit),
+        ).use { c -> while (c.moveToNext()) list.add(cursorToEdge(c)) }
+        list
+    }
+
+    override suspend fun devTables(): List<Pair<String, Long>> = withIoDb {
+        val names = mutableListOf<String>()
+        dbHelper.readableDatabase.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%' ORDER BY name").use { c ->
+            while (c.moveToNext()) names += c.getString(0)
+        }
+        names.map { n ->
+            val count = runCatching {
+                dbHelper.readableDatabase.query("SELECT COUNT(*) FROM \"$n\"").use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+            }.getOrDefault(-1L)
+            n to count
+        }
+    }
+
+    override suspend fun devRows(table: String, limit: Int, offset: Int): List<Map<String, String?>> = withIoDb {
+        // Only real table names (from sqlite_master) are ever interpolated.
+        val known = devTablesUnsafeNames()
+        if (table !in known) return@withIoDb emptyList<Map<String, String?>>()
+        val out = mutableListOf<Map<String, String?>>()
+        dbHelper.readableDatabase.query("SELECT * FROM \"$table\" LIMIT ? OFFSET ?", arrayOf<Any?>(limit.coerceIn(1, 200), offset.coerceAtLeast(0))).use { c ->
+            while (c.moveToNext()) {
+                val row = LinkedHashMap<String, String?>()
+                for (i in 0 until c.columnCount) {
+                    val col = c.getColumnName(i)
+                    val raw = when (c.getType(i)) {
+                        android.database.Cursor.FIELD_TYPE_NULL -> null
+                        android.database.Cursor.FIELD_TYPE_BLOB -> "‹blob ${c.getBlob(i)?.size ?: 0} bytes›"
+                        else -> c.getString(i)
+                    }
+                    row[col] = maskSecret(table, col, row, raw)
+                }
+                out += row
+            }
+        }
+        out
+    }
+
+    private fun devTablesUnsafeNames(): Set<String> {
+        val names = HashSet<String>()
+        dbHelper.readableDatabase.query("SELECT name FROM sqlite_master WHERE type = 'table'").use { c -> while (c.moveToNext()) names += c.getString(0) }
+        return names
+    }
+
+    /** API keys, passphrases and Wi-Fi details never show, even in developer mode. */
+    private fun maskSecret(table: String, col: String, row: Map<String, String?>, value: String?): String? {
+        if (value == null) return null
+        val c = col.lowercase()
+        val settingKey = if ((table == "app_meta" || table == "setting") && c == "value") (row["key"] ?: row["k"] ?: row["name"]).orEmpty().lowercase() else ""
+        val secret = c.contains("secret") || c.contains("password") || c.contains("wifi") || c.contains("geo_") ||
+            listOf("key", "token", "pass", "secret").any { settingKey.contains(it) } && !settingKey.contains("ui.")
+        return if (secret) "•••• (${value.length} chars)" else value.take(2_000)
+    }
+
+    override suspend fun saveMessageReasoning(messageId: String, traceJson: String) = withIoDb {
+        dbHelper.writableDatabase.execSQL("UPDATE raw_message SET reasoning = ? WHERE id = ?", arrayOf<Any?>(traceJson.take(64_000), messageId))
+    }
+
+    override suspend fun getMessageReasoning(messageIds: Collection<String>): Map<String, String> = withIoDb {
+        val ids = messageIds.distinct().take(400)
+        if (ids.isEmpty()) return@withIoDb emptyMap<String, String>()
+        val out = HashMap<String, String>()
+        val marks = ids.joinToString(",") { "?" }
+        dbHelper.readableDatabase.query("SELECT id, reasoning FROM raw_message WHERE reasoning IS NOT NULL AND id IN ($marks)", ids.toTypedArray()).use { c ->
+            while (c.moveToNext()) out[c.getString(0)] = c.getString(1)
+        }
+        out
+    }
+
+    override suspend fun getEventsByCause(msgIds: Collection<String>): List<RawEvent> = withIoDb {
+        val ids = msgIds.distinct().take(400)
+        if (ids.isEmpty()) return@withIoDb emptyList<RawEvent>()
+        val list = mutableListOf<RawEvent>()
+        val marks = ids.joinToString(",") { "?" }
+        val sql = "SELECT op_id, op_type, target_type, target_id, undo_of, before_json, after_json, ts_utc, cause_msg_id FROM raw_event " +
+            "WHERE undo_of IS NULL AND cause_msg_id IN ($marks) ORDER BY ts_utc ASC, rowid ASC LIMIT 2000"
+        dbHelper.readableDatabase.query(sql, ids.toTypedArray()).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(
+                    RawEvent(
+                        opId = cursor.getString(0),
+                        opType = cursor.getString(1),
+                        targetType = cursor.getString(2),
+                        targetId = cursor.getString(3),
+                        undoOf = if (cursor.isNull(4)) null else cursor.getString(4),
+                        beforeJson = if (cursor.isNull(5)) null else cursor.getString(5),
+                        afterJson = if (cursor.isNull(6)) null else cursor.getString(6),
+                        tsUtc = cursor.getLong(7),
+                        causeMsgId = if (cursor.isNull(8)) null else cursor.getString(8)
+                    )
+                )
+            }
+        }
+        list
+    }
+
     override suspend fun insertRawEvent(event: RawEvent) = withIoDb {
         val db = dbHelper.writableDatabase
         db.beginTransaction()
@@ -806,8 +916,8 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
         try {
             val attrs = if (node.pinned) "{\"pinned\":true}" else null
             val localOnlyVal = if (node.localOnly) 1 else 0
-            db.execSQL("INSERT INTO node (id, device_id, type, title, status, due_at, priority, severity, attrs, local_only, origin, hlc, created_at, updated_at, recurrence_rule, streak_current, streak_best, last_completed_at, original_due_at, due_history_json, slip_count, context_trigger, fallback_fire_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                arrayOf<Any?>(node.id, deviceId, node.type, node.title, node.status, node.dueAt, node.priority, node.severity, attrs, localOnlyVal, node.origin, node.createdAt, node.updatedAt, node.recurrenceRule, node.streakCurrent, node.streakBest, node.lastCompletedAt, node.originalDueAt, node.dueHistoryJson, node.slipCount, node.contextTrigger, node.fallbackFireAt))
+            db.execSQL("INSERT INTO node (id, device_id, type, title, status, due_at, priority, severity, attrs, local_only, origin, hlc, created_at, updated_at, recurrence_rule, streak_current, streak_best, last_completed_at, original_due_at, due_history_json, slip_count, context_trigger, fallback_fire_at, body, source, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(node.id, deviceId, node.type, node.title, node.status, node.dueAt, node.priority, node.severity, attrs, localOnlyVal, node.origin, node.createdAt, node.updatedAt, node.recurrenceRule, node.streakCurrent, node.streakBest, node.lastCompletedAt, node.originalDueAt, node.dueHistoryJson, node.slipCount, node.contextTrigger, node.fallbackFireAt, node.body, node.source, node.closedAt))
             reminder?.let { db.execSQL("INSERT OR REPLACE INTO reminder (id, node_id, text, fire_at, tier, rrule, iteration) VALUES (?, ?, ?, ?, ?, ?, ?)", arrayOf<Any?>(it.id, it.nodeId, it.text, it.fireAtMillis, it.tier.name.lowercase(), it.rrule, it.iteration)) }
             edge?.let {
                 db.execSQL(
@@ -865,7 +975,7 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
             val slipCount = node.slipCount
             val contextTrigger = node.contextTrigger
             val fallbackFireAt = node.fallbackFireAt
-            val updated = db.compileStatement("UPDATE node SET type = ?, title = ?, status = ?, due_at = ?, closed_at = ?, priority = ?, severity = ?, attrs = ?, local_only = ?, origin = ?, recurrence_rule = ?, streak_current = ?, streak_best = ?, last_completed_at = ?, updated_at = ?, original_due_at = ?, due_history_json = ?, slip_count = ?, context_trigger = ?, fallback_fire_at = ? WHERE id = ?").use { stmt ->
+            val updated = db.compileStatement("UPDATE node SET type = ?, title = ?, status = ?, due_at = ?, closed_at = ?, priority = ?, severity = ?, attrs = ?, local_only = ?, origin = ?, recurrence_rule = ?, streak_current = ?, streak_best = ?, last_completed_at = ?, updated_at = ?, original_due_at = ?, due_history_json = ?, slip_count = ?, context_trigger = ?, fallback_fire_at = ?, body = COALESCE(?, body) WHERE id = ?").use { stmt ->
                 stmt.bindString(1, node.type)
                 stmt.bindString(2, node.title)
                 stmt.bindString(3, node.status)
@@ -886,7 +996,9 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
                 stmt.bindLong(18, slipCount.toLong())
                 if (contextTrigger == null) stmt.bindNull(19) else stmt.bindString(19, contextTrigger)
                 if (fallbackFireAt == null) stmt.bindNull(20) else stmt.bindLong(20, fallbackFireAt)
-                stmt.bindString(21, node.id)
+                val body = node.body
+                if (body == null) stmt.bindNull(21) else stmt.bindString(21, body)
+                stmt.bindString(22, node.id)
                 stmt.executeUpdateDelete()
             }
             if (updated != 1) throw IllegalStateException("updateNodeAndCommit: no row for node ${node.id}")
@@ -928,8 +1040,8 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
             }
             val attrs = mergePinnedAttr(existingAttrs, node.pinned)
             val localOnlyVal = if (node.localOnly) 1 else 0
-            db.execSQL("UPDATE node SET type = ?, title = ?, status = ?, due_at = ?, closed_at = ?, priority = ?, severity = ?, attrs = ?, local_only = ?, origin = ?, recurrence_rule = ?, streak_current = ?, streak_best = ?, last_completed_at = ?, updated_at = ?, original_due_at = ?, due_history_json = ?, slip_count = ?, context_trigger = ?, fallback_fire_at = ? WHERE id = ?",
-                arrayOf<Any?>(node.type, node.title, node.status, node.dueAt, node.closedAt, node.priority, node.severity, attrs, localOnlyVal, node.origin, node.recurrenceRule, node.streakCurrent, node.streakBest, node.lastCompletedAt, node.updatedAt, node.originalDueAt, node.dueHistoryJson, node.slipCount, node.contextTrigger, node.fallbackFireAt, node.id))
+            db.execSQL("UPDATE node SET type = ?, title = ?, status = ?, due_at = ?, closed_at = ?, priority = ?, severity = ?, attrs = ?, local_only = ?, origin = ?, recurrence_rule = ?, streak_current = ?, streak_best = ?, last_completed_at = ?, updated_at = ?, original_due_at = ?, due_history_json = ?, slip_count = ?, context_trigger = ?, fallback_fire_at = ?, body = COALESCE(?, body) WHERE id = ?",
+                arrayOf<Any?>(node.type, node.title, node.status, node.dueAt, node.closedAt, node.priority, node.severity, attrs, localOnlyVal, node.origin, node.recurrenceRule, node.streakCurrent, node.streakBest, node.lastCompletedAt, node.updatedAt, node.originalDueAt, node.dueHistoryJson, node.slipCount, node.contextTrigger, node.fallbackFireAt, node.body, node.id))
             restoreReminder?.let { db.execSQL("INSERT OR REPLACE INTO reminder (id, node_id, text, fire_at, tier, rrule, iteration) VALUES (?, ?, ?, ?, ?, ?, ?)", arrayOf<Any?>(it.id, it.nodeId, it.text, it.fireAtMillis, it.tier.name.lowercase(), it.rrule, it.iteration)) }
             db.execSQL("INSERT INTO raw_event (op_id, target_id, op_type, target_type, ts_utc, device_id, actor, undo_of, before_json, after_json, cause_msg_id) VALUES (?, ?, ?, ?, ?, ?, 'user', ?, ?, ?, ?)",
                 arrayOf<Any?>(event.opId, event.targetId, event.opType, event.targetType, event.tsUtc, deviceId, event.undoOf, event.beforeJson, event.afterJson, event.causeMsgId))
@@ -1068,6 +1180,22 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
             "INSERT OR REPLACE INTO embedding (owner_type, owner_id, model_version, dim, scale, vec, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             arrayOf<Any?>(ownerType, ownerId, modelVersion, vector.dim, vector.scale, vector.bytes, System.currentTimeMillis())
         )
+    }
+
+    override suspend fun embeddedOwnerIds(ownerType: String, modelVersion: String): Set<String> = withIoDb {
+        val ids = HashSet<String>()
+        dbHelper.readableDatabase.query(
+            "SELECT owner_id FROM embedding WHERE owner_type = ? AND model_version = ?",
+            arrayOf(ownerType, modelVersion)
+        ).use { c -> while (c.moveToNext()) ids.add(c.getString(0)) }
+        ids
+    }
+
+    override suspend fun deleteEmbeddingsExcept(modelVersion: String): Int = withIoDb {
+        val db = dbHelper.writableDatabase
+        val before = db.query("SELECT COUNT(*) FROM embedding WHERE model_version != ?", arrayOf(modelVersion)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+        if (before > 0) db.execSQL("DELETE FROM embedding WHERE model_version != ?", arrayOf<Any?>(modelVersion))
+        before
     }
 
     override suspend fun getEmbeddings(
@@ -1573,7 +1701,7 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
     override suspend fun getMessagesForDay(dayKey: String): List<ChatMessage> = withIoDb {
         val list = mutableListOf<ChatMessage>()
         dbHelper.readableDatabase.query(
-            "SELECT id, role, content, day_key, ts_utc, attrs FROM raw_message WHERE day_key = ? ORDER BY ts_utc ASC",
+            "SELECT id, role, content, day_key, ts_utc, attrs, client_msg_id FROM raw_message WHERE day_key = ? ORDER BY ts_utc ASC, rowid ASC",
             arrayOf(dayKey)
         ).use {
             while (it.moveToNext()) {
@@ -1583,7 +1711,8 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
                 val dKey = if (it.isNull(3)) null else it.getString(3)
                 val ts = if (it.isNull(4)) 0L else it.getLong(4)
                 val attrs = if (it.isNull(5)) null else it.getString(5)
-                list.add(ChatMessage(id, role, content, dKey, ts, attrs))
+                val cause = if (it.isNull(6)) null else it.getString(6)
+                list.add(ChatMessage(id, role, content, dKey, ts, attrs, cause))
             }
         }
         list

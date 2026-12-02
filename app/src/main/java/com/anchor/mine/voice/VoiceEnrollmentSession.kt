@@ -100,9 +100,11 @@ object VoiceEnrollmentSession {
         val speechSamples = speech.fold(FloatArray(0)) { acc, s -> acc + s.samples }
         val speechMs = speechSamples.size * 1000L / 16_000L
         val metrics = VoiceEnrollment.measure(samples, 16_000, speechMs)
+        // All clips from one model: with the neural model installed a failed clip is just
+        // unusable, never silently replaced by a fallback vector from another space.
         val embedding = if (speechSamples.size >= 16_000) {
-            runCatching { engine?.extractSpeakerEmbedding(speechSamples) }.getOrNull()
-                ?: SyntheticAudioFixtures.extractVoiceprintFromAudio(speechSamples)
+            if (neural) runCatching { engine?.extractSpeakerEmbeddingStrict(speechSamples) }.getOrNull()
+            else SyntheticAudioFixtures.extractVoiceprintFromAudio(speechSamples)
         } else null
         clips[index] = Clip(metrics, embedding)
         val issues = VoiceEnrollment.issuesOf(metrics)
@@ -153,7 +155,7 @@ object VoiceEnrollmentSession {
         val r = lastResult ?: return false
         val print = r.voiceprint ?: return false
         val now = System.currentTimeMillis()
-        storage.saveVoiceprint(Voiceprint.fromFloatArray("vp-local", print, if (neural) "campplus" else "dsp-fallback", now))
+        storage.saveVoiceprint(Voiceprint.fromFloatArray("vp-local", print, com.anchor.core.ambient.VoiceMatch.modelRefFor(neural), now))
         storage.saveSetting("ambient.t_lo", "%.2f".format(java.util.Locale.ROOT, r.tLo))
         storage.saveSetting("ambient.t_hi", "%.2f".format(java.util.Locale.ROOT, r.tHi))
         storage.saveSetting("ambient.voiceprint_quality", r.verdict.name.lowercase())

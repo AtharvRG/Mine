@@ -30,6 +30,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.unit.IntOffset
 import com.mine.companion.store.ReplyDraft
 import com.mine.companion.store.ReplyQuote
@@ -260,6 +270,7 @@ private fun HandsFreeVoiceView(onExit: () -> Unit) {
     val muted = when {
         voice.problem != null -> ""
         voice.heard.isNotBlank() -> voice.heard
+        voice.notice != null && voice.phase == VoicePhase.listening -> voice.notice
         voice.phase == VoicePhase.listening -> "I'm listening."
         else -> ""
     }
@@ -324,14 +335,19 @@ private fun HandsFreeVoiceView(onExit: () -> Unit) {
                         .semantics { contentDescription = if (paused) "Resume" else "Pause" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Orb(colors = Color(0xFF38BDF8) to Color(0xFF1D4ED8), agentState = orbState, modifier = Modifier.size(184.dp).clip(CircleShape))
+                    Orb(
+                        colors = Color(0xFF38BDF8) to Color(0xFF1D4ED8), agentState = orbState,
+                        modifier = Modifier.size(184.dp).clip(CircleShape),
+                        // While listening the orb follows your voice; otherwise its own animation.
+                        volumes = { if (orbState == AgentState.Listening) (0.15f + com.anchor.mine.voice.VoiceSession.currentLevel() * 0.85f) to 0.45f else null },
+                    )
                 }
                 AnimatedVoiceStatusLabel(phaseWord, paused) { dispatch(if (paused) MineAction.ResumeVoice else MineAction.PauseVoice) }
             }
         }
 
         // Lower resolution in Battery Saver: the glow is soft enough that nobody can tell.
-        PulsingBorder(border, Modifier.fillMaxSize().zIndex(20f), resolution = if (lowPower) 0.33f else 0.5f)
+        PulsingBorder(border, Modifier.fillMaxSize().zIndex(20f), resolution = 0.5f)
 
         Column(
             columnPadding.zIndex(30f),
@@ -706,6 +722,11 @@ private fun PromptTool(
 
 private val UserBubble = RoundedCornerShape(topStart = 20.dp, topEnd = 4.dp, bottomEnd = 20.dp, bottomStart = 20.dp)
 
+/** "Thu, 7 May" for a day key; the key itself if it doesn't parse. */
+private fun dayLabel(key: String): String = runCatching {
+    java.time.LocalDate.parse(key).format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault()))
+}.getOrDefault(key)
+
 private fun greeting(h: Int) = when {
     h < 5 -> "Still up"
     h < 12 -> "Morning"
@@ -739,6 +760,50 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
     }
     val connected = mineSelect { it.engine.providerKey.isNotBlank() || it.engine.onDeviceFallbackEnabled }
     val replyTo = mineSelect { it.platform.replyTo }
+    val bridge = mineSelect { it.todayBridge }
+    val streamingId = mineSelect { it.engine.streamingBotId }
+    val todayKey = mineSelect { it.engine.todayKey }
+    val viewedPastKey = mineSelect { it.engine.selectedDayKey }
+    val dayCounts = mineSelect { it.engine.chatDayCounts }
+    val haptics = rememberHaptics()
+
+    // Pulling past either end of a day moves to the nearest day that has chats.
+    val currentKey = if (isPastDayPage) viewedPastKey else todayKey.ifBlank { null }
+    val chatDays = remember(dayCounts) { dayCounts.filterValues { it > 0 }.keys.sorted() }
+    val olderKey = currentKey?.let { cur -> chatDays.lastOrNull { it < cur } }
+    val newerKey = if (!isPastDayPage || currentKey == null) null
+        else chatDays.firstOrNull { it > currentKey && (todayKey.isBlank() || it < todayKey) } ?: todayKey.ifBlank { null }
+    // Which way the day just changed: older days arrive from above, newer from below.
+    var lastKey by remember { mutableStateOf(currentKey) }
+    var dayEnterDir by remember { mutableIntStateOf(0) }
+    if (currentKey != lastKey) {
+        val a = lastKey
+        val b = currentKey
+        dayEnterDir = if (a != null && b != null && b < a) -1 else 1
+        lastKey = currentKey
+    }
+    val pull = rememberDayPullState(haptics)
+    pull.canOlder = olderKey != null
+    pull.canNewer = newerKey != null
+    pull.onOlder = {
+        olderKey?.let { k ->
+            dispatch(MineAction.SelectPastDate(k))
+            if (!isPastDayPage) {
+                onClosePeephole?.invoke()
+                dispatch(MineAction.Navigate(ScreenId.S16))
+            }
+        }
+    }
+    pull.onNewer = {
+        newerKey?.let { k ->
+            if (k == todayKey) dispatch(MineAction.Navigate(ScreenId.S15))
+            else dispatch(MineAction.SelectPastDate(k))
+        }
+    }
+
+    // Editing a sent message: the composer holds the new text; sending runs the edit.
+    var editing by remember { mutableStateOf<ChatMessage?>(null) }
+    var localFocus by remember { mutableIntStateOf(0) }
 
     var draft by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(prefill) {
@@ -751,7 +816,8 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
     var copiedId by remember { mutableStateOf<String?>(null) }
     val flip = remember { PromptFlip() }
     val messages = if (isPastDayPage) pastMessages else todayMessages
-    val isCenteredMode = messages.isEmpty() && !isPastDayPage
+    val shownBridge = if (isPastDayPage) emptyList() else bridge
+    val isCenteredMode = messages.isEmpty() && shownBridge.isEmpty() && !isPastDayPage
 
     // Read finished replies aloud when the user asked for spoken replies (outside voice mode).
     val lastAssistant = todayMessages.lastOrNull { it.sender == Sender.assistant && it.text.isNotBlank() && !it.isSystem }
@@ -765,7 +831,20 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
     }
 
     fun send(text: String) {
+        val e = editing
+        if (e != null) {
+            editing = null
+            if (text.trim() != e.text.trim()) dispatch(MineAction.Engine(com.anchor.core.ui.UiAction.EditMessage(e.id, text)))
+            return
+        }
         dispatch(MineAction.SendChatMessage(text))
+    }
+
+    fun startEdit(m: ChatMessage) {
+        dispatch(MineAction.SetReplyTo(null))
+        editing = m
+        draft = m.text
+        localFocus++
     }
 
     fun handleCopy(id: String, text: String) {
@@ -838,10 +917,17 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
                     }
 
                     if (isCenteredMode) {
+                        DayPullHint(pull, atTop = true, label = olderKey?.let { dayLabel(it) })
                         Column(
                             Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
+                                .draggable(
+                                    rememberDraggableState { d -> pull.drag(d) },
+                                    Orientation.Vertical,
+                                    onDragStopped = { pull.release() },
+                                )
+                                .graphicsLayer { translationY = pull.offset.value }
                                 .padding(start = 24.dp, end = 24.dp, bottom = 40.dp),
                             verticalArrangement = Arrangement.Center,
                         ) {
@@ -875,7 +961,7 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
                                     loading = busy,
                                     webOn = webOn,
                                     onToggleWeb = { dispatch(MineAction.ToggleSetting(SettingKey.smartWebSearchEnabled)) },
-                                    focusTick = focusTick,
+                                    focusTick = focusTick + localFocus,
                                 )
                             }
                             Presence(
@@ -912,21 +998,49 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
                             }
                         }
                     } else {
-                        MessageList(
-                            modifier = Modifier.weight(1f),
-                            messages = messages,
-                            busy = busy && !isPastDayPage,
-                            webQuery = if (webOn) lastWebQuery else null,
-                            error = if (isPastDayPage) null else error,
-                            copiedId = copiedId,
-                            speakingId = speakingId,
-                            onCopy = ::handleCopy,
-                            isPastDay = isPastDayPage,
-                            onReply = { m -> dispatch(MineAction.SetReplyTo(ReplyDraft(m.id, m.sender, m.text.take(160)))) },
-                            onTalkAbout = { m -> dispatch(MineAction.TalkAbout(m, selectedPastDate.ifBlank { null })) },
-                        )
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            // A new day settles in from the side it was pulled from.
+                            key(currentKey) {
+                                Presence(
+                                    visible = true,
+                                    modifier = Modifier.fillMaxSize(),
+                                    animateOnFirst = dayEnterDir != 0,
+                                    initial = Fx(alpha = 0f, y = (dayEnterDir * 28).dp, blur = 6.dp),
+                                    enter = tween(340, easing = MineMotion.EaseOutQuint),
+                                ) {
+                                MessageList(
+                                    modifier = Modifier.fillMaxSize(),
+                                    messages = messages,
+                                    busy = busy && !isPastDayPage,
+                                    webQuery = if (webOn) lastWebQuery else null,
+                                    error = if (isPastDayPage) null else error,
+                                    copiedId = copiedId,
+                                    speakingId = speakingId,
+                                    onCopy = ::handleCopy,
+                                    isPastDay = isPastDayPage,
+                                    onReply = { m -> dispatch(MineAction.SetReplyTo(ReplyDraft(m.id, m.sender, m.text.take(160)))) },
+                                    onTalkAbout = { m -> dispatch(MineAction.TalkAbout(m, selectedPastDate.ifBlank { null })) },
+                                    onEdit = if (isPastDayPage) null else ::startEdit,
+                                    streamingId = streamingId,
+                                    bridge = shownBridge,
+                                    pull = pull,
+                                )
+                                }
+                            }
+                            Box(Modifier.align(Alignment.TopCenter).padding(top = 6.dp)) {
+                                DayPullHint(pull, atTop = true, label = olderKey?.let { dayLabel(it) })
+                            }
+                            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)) {
+                                DayPullHint(pull, atTop = false, label = newerKey?.let { if (it == todayKey) "today" else dayLabel(it) })
+                            }
+                        }
                         if (!isPastDayPage) {
-                            replyTo?.let { r -> ReplyBar(r) { dispatch(MineAction.SetReplyTo(null)) } }
+                            editing?.let { e ->
+                                val idx = messages.indexOfFirst { it.id == e.id }
+                                val later = if (idx < 0) 0 else messages.drop(idx + 1).count { it.sender == Sender.user }
+                                EditBar(e.text, later) { editing = null; draft = "" }
+                            }
+                            if (editing == null) replyTo?.let { r -> ReplyBar(r) { dispatch(MineAction.SetReplyTo(null)) } }
                             Box(
                                 Modifier
                                     .fillMaxWidth()
@@ -942,7 +1056,7 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
                                     loading = busy,
                                     webOn = webOn,
                                     onToggleWeb = { dispatch(MineAction.ToggleSetting(SettingKey.smartWebSearchEnabled)) },
-                                    focusTick = focusTick,
+                                    focusTick = focusTick + localFocus,
                                 )
                             }
                         }
@@ -958,6 +1072,7 @@ private sealed interface ChatRow {
     val key: String
     data class Msg(val m: ChatMessage, val streaming: Boolean) : ChatRow { override val key = m.id }
     data object Working : ChatRow { override val key = "working" }
+    data class Bridge(val lines: List<ChatMessage>) : ChatRow { override val key = "bridge" }
     data class Error(val e: ChatErrorUi) : ChatRow { override val key = "error" }
 }
 
@@ -974,44 +1089,71 @@ private fun MessageList(
     isPastDay: Boolean = false,
     onReply: (ChatMessage) -> Unit = {},
     onTalkAbout: (ChatMessage) -> Unit = {},
+    onEdit: ((ChatMessage) -> Unit)? = null,
+    streamingId: String? = null,
+    bridge: List<ChatMessage> = emptyList(),
+    pull: DayPullState? = null,
 ) {
     val listState = rememberLazyListState()
     // Long-press opens a small action row under that one message.
     var menuFor by remember { mutableStateOf<String?>(null) }
     val initialIds = remember { messages.map { it.id }.toHashSet() }
-    val rows = remember(messages, busy, error) {
-        val lastAssistantIdx = messages.indexOfLast { it.sender == Sender.assistant && !it.isSystem }
-        val tailIsUser = messages.lastOrNull()?.sender == Sender.user
+    val rows = remember(messages, busy, error, streamingId, bridge) {
+        // The reply being written: the message the engine says it is writing (which may sit
+        // mid-list when an edited message is redone in place), else the newest ordinary assistant
+        // message. A proactive line or reminder that lands mid-turn is never mistaken for it.
+        val byEngine = if (busy && streamingId != null) messages.indexOfFirst { it.id == streamingId } else -1
+        val lastAssistantIdx = messages.indexOfLast { it.sender == Sender.assistant && !it.isSystem && !it.proactive && !it.isReminder }
+        val streamingIdx = when {
+            byEngine >= 0 -> byEngine
+            busy && lastAssistantIdx >= 0 && lastAssistantIdx == messages.lastIndex -> lastAssistantIdx
+            else -> -1
+        }
         buildList<ChatRow> {
-            messages.forEachIndexed { i, m -> add(ChatRow.Msg(m, streaming = busy && i == lastAssistantIdx && i == messages.lastIndex)) }
-            if (busy && (tailIsUser || messages.lastOrNull()?.text.isNullOrEmpty())) add(ChatRow.Working)
+            if (bridge.isNotEmpty()) add(ChatRow.Bridge(bridge))
+            messages.forEachIndexed { i, m -> add(ChatRow.Msg(m, streaming = i == streamingIdx)) }
+            // Exactly one place shows that Mine is working: the reply bubble once it exists, this row
+            // only before it does. Both at once is what drew the thinking block twice.
+            if (busy && streamingIdx < 0) add(ChatRow.Working)
             if (error != null) add(ChatRow.Error(error))
         }
     }
 
-    // Stick to the bottom while new content arrives, unless the user scrolled up to read.
+    // The list is laid out bottom-up (reverseLayout): index 0 is the newest row. That is what
+    // makes the chat open at the latest message with no jump, keeps a streaming reply growing
+    // upward from the composer, and moves the whole conversation up with the keyboard (a
+    // top-anchored list kept its first message in place while the viewport shrank under it).
+    val ordered = remember(rows) { rows.asReversed() }
     var stick by remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
+        snapshotFlow { listState.isScrollInProgress to listState.canScrollBackward }
             .distinctUntilChanged()
-            .collect { (scrolling, canGoFurther) ->
-                if (scrolling) stick = !canGoFurther else if (!canGoFurther) stick = true
+            .collect { (scrolling, awayFromBottom) ->
+                if (scrolling) stick = !awayFromBottom else if (!awayFromBottom) stick = true
             }
     }
-    val tailSignature = rows.lastOrNull()?.let { r -> r.key + ":" + ((r as? ChatRow.Msg)?.m?.text?.length ?: 0) }
-    LaunchedEffect(tailSignature) {
-        if (stick && rows.isNotEmpty()) listState.scrollToItem(rows.lastIndex, Int.MAX_VALUE / 4)
+    // A new row (not a longer streaming one) is inserted at index 0; follow it when at the bottom.
+    val newestKey = rows.lastOrNull()?.key
+    LaunchedEffect(newestKey) {
+        if (stick && rows.isNotEmpty()) {
+            // Glide when the newest row is right there; jump when far away (no long scroll show).
+            if (listState.firstVisibleItemIndex <= 2) listState.animateScrollToItem(0) else listState.scrollToItem(0)
+        }
     }
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val bubbleMax = (maxWidth - 48.dp) * 0.82f
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (pull != null) Modifier.nestedScroll(pull.connection) else Modifier)
+                .graphicsLayer { translationY = pull?.offset?.value ?: 0f },
+            reverseLayout = true,
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.Bottom),
         ) {
-            items(rows, key = { it.key }) { row ->
+            items(ordered, key = { it.key }) { row ->
                 when (row) {
                     is ChatRow.Msg -> {
                         val m = row.m
@@ -1026,8 +1168,11 @@ private fun MessageList(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                LIcon(Lucide.Bell, 12.dp, Hex.Mute)
-                                Txt(" ${m.text}", MineType.Footnote, Mine.Ink3)
+                                LIcon(if (m.originIcon == com.anchor.core.ui.MessageOrigin.Icon.BELL_OFF) Lucide.BellOff else Lucide.Bell, 12.dp, Hex.Mute)
+                                Txt(
+                                    if (m.originIcon == com.anchor.core.ui.MessageOrigin.Icon.BELL_OFF) " Missed: ${m.text}" else " ${m.text}",
+                                    MineType.Footnote, Mine.Ink3,
+                                )
                             }
                             m.sender == Sender.user -> Presence(
                                 visible = true,
@@ -1049,7 +1194,15 @@ private fun MessageList(
                                             Txt(m.text, mineText(14.5f, 500, lineHeight = 1.625f), Hex.Jet)
                                         }
                                     }
-                                    if (menuFor == m.id) MessageMenu(isPastDay, onReply = { menuFor = null; onReply(m) }, onTalkAbout = { menuFor = null; onTalkAbout(m) }, onCopy = { menuFor = null; onCopy(m.id, m.text) })
+                                    UserMessageTags(m.originTitle, m.originIcon, m.edited)
+                                    if (menuFor == m.id) MessageMenu(
+                                        isPastDay,
+                                        onReply = { menuFor = null; onReply(m) },
+                                        onTalkAbout = { menuFor = null; onTalkAbout(m) },
+                                        onCopy = { menuFor = null; onCopy(m.id, m.text) },
+                                        onEdit = if (onEdit != null && !busy && !m.queued && m.text.isNotBlank()) ({ menuFor = null; onEdit(m) }) else null,
+                                    )
+                                    if (!m.queued && m.text.isNotBlank()) Box(Modifier.padding(end = 6.dp)) { RememberButton(m.id) }
                                     if (m.queued) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             LIcon(Lucide.Clock, 11.dp, Hex.Mute)
@@ -1077,6 +1230,7 @@ private fun MessageList(
                     }
                     ChatRow.Working -> WorkingIndicator(webQuery)
                     is ChatRow.Error -> ChatErrorRow(row.e)
+                    is ChatRow.Bridge -> BridgeCard(row.lines)
                 }
             }
         }
@@ -1086,6 +1240,17 @@ private fun MessageList(
 /** Three soft dots while Mine thinks; names the web search when one is running. */
 @Composable
 private fun WorkingIndicator(webQuery: String?) {
+    val live = mineSelect { it.engine.liveThinking }
+    if (live != null && !live.trace.isEmpty) {
+        com.mine.companion.ui.components.ThinkingBlock(live.trace, live = true, key = "live")
+        return
+    }
+    WorkingDots(webQuery)
+}
+
+/** The soft three-dot pulse, with the running web search named beside it. */
+@Composable
+private fun WorkingDots(webQuery: String?) {
     val reduce = LocalReducedMotion.current
     val t = rememberInfiniteTransition(label = "think")
     val phase by t.animateFloat(0f, 1f, InfiniteRepeatableSpec(tween(1200, easing = MineMotion.Linear), RepeatMode.Restart), label = "p")
@@ -1159,17 +1324,21 @@ private fun AssistantTurn(
     val dispatch = mineDispatch()
     val body = mineText(15f, lineHeight = 28f / 15f)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (m.proactive) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                LIcon(Lucide.Sparkles, 11.dp, Hex.Sky)
-                Txt("Mine reached out", mineText(11.5f, 500), Hex.Sky)
-            }
-        }
+        val origin = m.originTitle
+        if (origin != null) OriginHeader(origin, m.originIcon)
+        else if (m.proactive) OriginHeader("Mine reached out", com.anchor.core.ui.MessageOrigin.Icon.SPARKLES)
         m.replyTo?.let { QuoteBlock(it, onLight = false) }
-        if (streaming && webQuery != null) {
+        val liveThinking = mineSelect { it.engine.liveThinking }
+        val trace = if (streaming) liveThinking?.trace else m.thinking
+        val hasTrace = trace != null && !trace.isEmpty
+        if (trace != null && !trace.isEmpty) com.mine.companion.ui.components.ThinkingBlock(trace, live = streaming, key = m.id)
+        if (streaming && !hasTrace && m.text.isEmpty()) {
+            // Nothing to show yet: the pulse lives inside the bubble, so it never doubles up.
+            WorkingDots(webQuery)
+        } else if (streaming && webQuery != null && !hasTrace) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 LIcon(Lucide.Globe, 12.dp, Hex.Sky)
-                Txt("Searched “${webQuery.take(40)}”", mineText(12f), Hex.Sky, maxLines = 1)
+                Txt("Searched \u201C${webQuery.take(40)}\u201D", mineText(12f), Hex.Sky, maxLines = 1)
             }
         }
 
@@ -1182,9 +1351,7 @@ private fun AssistantTurn(
         m.ambiguityPrompt?.let { ProposalRow(m.id, it) }
         val receipts = m.receipts.orEmpty()
         if (receipts.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                receipts.forEach { r -> key(r.id) { ReceiptChip(m.id, r) } }
-            }
+            Box(Modifier.fillMaxWidth().padding(top = 2.dp)) { com.mine.companion.ui.components.ChangeCard(m.id, receipts) }
         }
 
         if (!streaming && m.text.isNotBlank()) {
@@ -1219,6 +1386,7 @@ private fun AssistantTurn(
                 ) {
                     LIcon(if (isSpeaking) Lucide.Square else Lucide.Volume2, 13.dp, if (isSpeaking) Hex.Sky else Hex.Mute, filled = isSpeaking)
                 }
+                RememberButton(m.id)
                 if (m.timestamp.isNotBlank()) Txt(m.timestamp, mineText(11.5f).num(), Hex.Mute.copy(alpha = 0.7f))
             }
         }
@@ -1234,36 +1402,70 @@ private fun AssistantTurn(
 private fun Modifier.messageActions(enabled: Boolean = true, onLongPress: () -> Unit): Modifier =
     if (!enabled) this else this.combinedClickable(interactionSource = null, indication = null, onClick = {}, onLongClick = onLongPress)
 
-/** Drag a message right to reply, like WhatsApp: it follows the finger, a reply arrow appears, and it springs back. */
+/**
+ * Drag a message right to reply. Built so a normal scroll can never trigger it:
+ * - it only starts on a clearly sideways, rightward drag (|dx| > 2.2·|dy| at touch slop), so a
+ *   diagonal scroll goes to the list;
+ * - the bubble follows with rubber-band resistance, reaching at most ~45% of the trigger;
+ * - it needs a long pull (38% of the width, at least 120 dp) and fires on release, with a tick
+ *   when the threshold is crossed. Letting go short of it, or sliding back, cancels.
+ */
 @Composable
 private fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, content: @Composable () -> Unit) {
     if (!enabled) { content(); return }
     val offset = remember { Animatable(0f) }
+    val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val haptics = rememberHaptics()
     val density = LocalDensity.current
-    val trigger = with(density) { 64.dp.toPx() }
-    var fired by remember { mutableStateOf(false) }
-    Box(
-        Modifier.pointerInput(Unit) {
-            detectHorizontalDragGestures(
-                onDragStart = { fired = false },
-                onDragEnd = { scope.launch { offset.animateTo(0f, tween(180)) } },
-                onDragCancel = { scope.launch { offset.animateTo(0f, tween(180)) } },
-                onHorizontalDrag = { change, dx ->
-                    val next = (offset.value + dx).coerceIn(0f, trigger * 1.3f)
-                    if (next > 0f) change.consume()
-                    scope.launch { offset.snapTo(next) }
-                    if (!fired && next >= trigger) { fired = true; onReply() }
-                },
-            )
-        },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        val p = (offset.value / trigger).coerceIn(0f, 1f)
-        Box(Modifier.graphicsLayer { alpha = p; scaleX = 0.6f + 0.4f * p; scaleY = 0.6f + 0.4f * p }.padding(start = 4.dp)) {
-            LIcon(Lucide.Reply, 16.dp, Hex.Mute)
+    val minTrigger = with(density) { 120.dp.toPx() }
+    // Wraps its bubble (no fillMaxWidth), so user bubbles stay right-aligned in their column.
+    BoxWithConstraints(contentAlignment = Alignment.CenterStart) {
+        val trigger = maxOf(constraints.maxWidth * 0.38f, minTrigger)
+        fun resisted(raw: Float): Float = trigger * 0.45f * (1f - kotlin.math.exp(-raw / (trigger * 0.6f)))
+        Box(
+            Modifier.pointerInput(trigger) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var raw = 0f
+                    var armed = false
+                    val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                        val d = change.position - down.position
+                        if (d.x > 0f && kotlin.math.abs(d.x) > kotlin.math.abs(d.y) * 2.2f) {
+                            change.consume()
+                            raw = over.coerceAtLeast(0f)
+                        }
+                    }
+                    if (start != null) {
+                        horizontalDrag(start.id) { change ->
+                            raw = (raw + change.positionChange().x).coerceAtLeast(0f)
+                            change.consume()
+                            val shown = resisted(raw)
+                            val p = (raw / trigger).coerceIn(0f, 1f)
+                            scope.launch { offset.snapTo(shown); progress.snapTo(p) }
+                            val now = raw >= trigger
+                            if (now != armed) { armed = now; if (now) haptics.tick() }
+                        }
+                        if (armed) onReply()
+                    }
+                    scope.launch { offset.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 520f)) }
+                    scope.launch { progress.animateTo(0f, tween(160)) }
+                }
+            },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier.graphicsLayer {
+                    val p = progress.value
+                    alpha = p
+                    val sc = 0.6f + 0.4f * p
+                    scaleX = sc; scaleY = sc
+                }.padding(start = 4.dp),
+            ) {
+                LIcon(Lucide.Reply, 16.dp, if (progress.value >= 1f) Hex.Sky else Hex.Mute)
+            }
+            Box(Modifier.offset { IntOffset(offset.value.toInt(), 0) }) { content() }
         }
-        Box(Modifier.offset { IntOffset(offset.value.toInt(), 0) }) { content() }
     }
 }
 
@@ -1315,8 +1517,14 @@ private fun ReplyBar(r: ReplyDraft, onClose: () -> Unit) {
 
 /** The small row a long-press opens: Reply (today) or Talk about this (past days), and Copy. */
 @Composable
-private fun MessageMenu(isPastDay: Boolean, onReply: () -> Unit, onTalkAbout: () -> Unit, onCopy: () -> Unit) {
+private fun MessageMenu(isPastDay: Boolean, onReply: () -> Unit, onTalkAbout: () -> Unit, onCopy: () -> Unit, onEdit: (() -> Unit)? = null) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (onEdit != null) {
+            val editPill = Modifier.height(32.dp).background(Color.White.copy(alpha = 0.08f), CircleShape).padding(horizontal = 12.dp)
+            Row(editPill.tap(onClick = onEdit), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LIcon(Lucide.Pencil, 13.dp, Hex.Gold); Txt("Edit", mineText(12.5f, 500), Hex.Bone)
+            }
+        }
         val pill = Modifier.height(32.dp).background(Color.White.copy(alpha = 0.08f), CircleShape).padding(horizontal = 12.dp)
         if (isPastDay) {
             Row(pill.tap(onClick = onTalkAbout), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1330,5 +1538,23 @@ private fun MessageMenu(isPastDay: Boolean, onReply: () -> Unit, onTalkAbout: ()
         Row(pill.tap(onClick = onCopy), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             LIcon(Lucide.Copy, 13.dp, Hex.Mute); Txt("Copy", mineText(12.5f, 500), Hex.Bone)
         }
+    }
+}
+
+/**
+ * The ↑ button: "remember this". Reads this message and the ones around it and saves what's
+ * worth keeping; the changes appear on the message's card, each undoable. Tinted while it works.
+ */
+@Composable
+private fun RememberButton(messageId: String) {
+    val dispatch = mineDispatch()
+    val busy = mineSelect { st -> st.todayMessages.any { mm -> mm.receipts.orEmpty().any { it.pending && it.id == "remember_$messageId" } } }
+    Box(
+        Modifier
+            .tap { if (!busy) dispatch(MineAction.RememberMessage(messageId)) }
+            .semantics { contentDescription = "Remember this" }
+            .padding(2.dp),
+    ) {
+        LIcon(Lucide.ArrowUp, 13.dp, if (busy) Hex.Sky else Hex.Mute, strokeWidth = 2f)
     }
 }

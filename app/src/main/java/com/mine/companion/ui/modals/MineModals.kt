@@ -700,6 +700,13 @@ fun MineModalHost() {
             ModalId.M10, ModalId.M16 -> DayOrVoiceSheet(id)
         }
     }
+    // The Changes sheet (one message's card) has its own host so it can open over any screen.
+    val changesFor = mineSelect { it.platform.changesSheetFor }
+    SheetHost(
+        open = changesFor,
+        onClose = { dispatch(MineAction.OpenChanges(null)) },
+        spec = { SheetSpec("Changes", listOf(Detent.Content, Detent.Large)) },
+    ) { id -> com.mine.companion.ui.components.ChangesSheet(id) }
 }
 
 @Composable

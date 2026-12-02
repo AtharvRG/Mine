@@ -96,7 +96,7 @@ object AboutYouSession {
                 val rpm = st.providerRpm
                 val targets = KeyPool.targets(st.providerEndpoint, listOf(st.providerKey) + st.providerExtraKeys, st.providerModel, rpm, g.rateLimiter)
                 val sb = StringBuilder()
-                g.orchestrator.chat(targets, body, envelopeMode = true).collect { ev ->
+                g.orchestrator.chat(targets, body, envelopeMode = true, job = "about_you").collect { ev ->
                     when (ev) {
                         is StreamEvent.TextDelta -> sb.append(ev.text)
                         is StreamEvent.Clear -> sb.clear()

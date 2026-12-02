@@ -3,6 +3,9 @@
 // Part of Mine. See LICENSE in the repository root.
 
 import java.util.Properties
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 plugins {
     id("com.android.application")
@@ -23,6 +26,37 @@ val liveApiKey: String = localProps.getProperty("API_KEY")?.trim().orEmpty()
 val liveEndpoint: String = localProps.getProperty("Endpoint")?.trim()
     ?: "https://api.mistral.ai/v1/chat/completions"
 val liveModel: String = localProps.getProperty("Model")?.trim() ?: "mistral-small-latest"
+
+// One ONNX Runtime for the whole app. sherpa-onnx's AAR and onnxruntime-android both ship
+// libonnxruntime.so; with pickFirst the build kept whichever came first, and when that was the copy
+// ONNX Runtime Java was not built against, every search model and the Woof voice failed with
+// "Could not initialize class ai.onnxruntime.OrtEnvironment". Here the AAR is copied without its
+// libonnxruntime.so, so the onnxruntime-android copy is the only one and sherpa links to it (both
+// use only the stable C API). Pass -PsherpaOwnOrt=true to build with sherpa's copy instead.
+val sherpaAar: File = run {
+    val source = file("libs/sherpa-onnx-2.0.1.aar")
+    val keepOwn = (project.findProperty("sherpaOwnOrt") as String?)?.toBoolean() == true
+    if (keepOwn || !source.exists()) return@run source
+    val out = layout.buildDirectory.file("sherpa/sherpa-onnx-2.0.1-shared-ort.aar").get().asFile
+    if (!out.exists() || out.lastModified() < source.lastModified()) {
+        out.parentFile.mkdirs()
+        val tmp = File(out.parentFile, out.name + ".tmp")
+        ZipInputStream(source.inputStream().buffered()).use { zin ->
+            ZipOutputStream(tmp.outputStream().buffered()).use { zout ->
+                while (true) {
+                    val entry = zin.nextEntry ?: break
+                    if (!entry.isDirectory && entry.name.endsWith("/libonnxruntime.so")) continue
+                    zout.putNextEntry(ZipEntry(entry.name))
+                    if (!entry.isDirectory) zin.copyTo(zout)
+                    zout.closeEntry()
+                }
+            }
+        }
+        if (out.exists()) out.delete()
+        tmp.renameTo(out)
+    }
+    out
+}
 
 android {
     namespace = "com.anchor.mine"
@@ -98,7 +132,7 @@ android {
             pickFirsts += listOf("com/k2fsa/sherpa/onnx/BuildConfig.class")
         }
         jniLibs {
-            // sherpa-onnx and onnxruntime-android both bundle libonnxruntime.so (same ORT API level).
+            // Kept as a safety net for -PsherpaOwnOrt=true; by default only one copy exists.
             pickFirsts += listOf("**/libonnxruntime.so")
         }
     }
@@ -220,8 +254,9 @@ dependencies {
     // Bouncy Castle for Argon2id Export Encryption
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
 
-    // Sherpa-ONNX for Offline Speech (VAD + Zipformer STT + Kokoro TTS)
-    implementation(files("libs/sherpa-onnx-2.0.1.aar"))
+    // Sherpa-ONNX for Offline Speech (VAD + Zipformer STT + Kokoro TTS). Used with its own copy of
+    // libonnxruntime.so removed (see sherpaAar below) so ONNX Runtime Java's copy serves both.
+    implementation(files(sherpaAar))
 
     // LiteRT-LM for On-Device EmbeddingGemma 2
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
@@ -232,9 +267,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // ONNX Runtime for downloadable sentence-embedding models (IBM Granite R2, MiniLM, BGE).
-    // sherpa-onnx ships its own libonnxruntime.so; both are ORT API 27 (sherpa-onnx 1.13.5+ moved
-    // Android to ORT 1.27.1), so one copy serves both — see pickFirsts below. HUMAN-GATED: verify
-    // on device that voice (sherpa) and embeddings (ORT Java) both load after this change.
+    // This copy of libonnxruntime.so is the only one in the APK (see sherpaAar above). HUMAN-GATED:
+    // verify on device that voice (sherpa) and embeddings (ORT Java) both load.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
 
     // Jsoup for Safe Web Search HTML Sanitization & Reader Mode

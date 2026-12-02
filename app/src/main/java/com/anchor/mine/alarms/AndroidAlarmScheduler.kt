@@ -63,8 +63,11 @@ class AndroidAlarmScheduler(private val context: Context) : AlarmScheduler {
                 DirectBootAlarmStore(context).saveAlarm(reminder.id, reminder.fireAtMillis, reminder.tier, "Reminder")
             } catch (_: Exception) {}
             com.anchor.mine.widget.MineAppWidgetProvider.updateWidgets(context)
+            com.anchor.core.devlog.DevLog.event("reminder", "Armed ${reminder.tier.name.lowercase()}: ${reminder.text.take(60)}",
+                "id=${reminder.id} fireAt=${java.util.Date(reminder.fireAtMillis)} rrule=${reminder.rrule}")
             ScheduleResult.Armed
         } catch (e: SecurityException) {
+            com.anchor.core.devlog.DevLog.event("reminder", "Arm FAILED: ${reminder.text.take(60)}", e.toString())
             ScheduleResult.Failed("SecurityException: ${e.message ?: "permission denied or exact alarm policy disallow"}")
         } catch (e: IllegalStateException) {
             ScheduleResult.Failed("IllegalStateException: ${e.message ?: "system state invalid for alarm scheduling"}")
@@ -74,6 +77,7 @@ class AndroidAlarmScheduler(private val context: Context) : AlarmScheduler {
     }
 
     override fun cancel(reminderId: String) {
+        com.anchor.core.devlog.DevLog.event("reminder", "Cancelled", "id=$reminderId")
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             data = Uri.parse("mine://reminder/$reminderId")
         }

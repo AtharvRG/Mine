@@ -44,7 +44,72 @@ data class PlatformSnapshot(
     val models: Map<String, ModelUi> = emptyMap(),
     /** Voice enrolment in progress or finished. */
     val enrollment: EnrollmentUi = EnrollmentUi(),
+    /** Search memory re-index after a model switch; null when none is running. */
+    val reindex: ReindexUi? = null,
+    /** "Check it's you" voice test. */
+    val voiceCheck: VoiceCheckUi = VoiceCheckUi(),
+    /** Saved places and their Wi-Fi networks (Settings → Places). */
+    val places: List<PlaceUi> = emptyList(),
+    /** The network the phone is on now ("Airtel_5G"), or null. */
+    val wifiNow: String? = null,
+    /** Why Mine can't see the network right now, in plain words; null when it can. */
+    val wifiProblem: String? = null,
+    val locationGranted: Boolean = false,
+    /** Which saved place the current network belongs to, if any. */
+    val wifiNowPlaceId: String? = null,
+    /** Android won't stop Mine in the background (battery optimisation off for Mine). */
+    val batteryUnrestricted: Boolean = true,
+    /** Developer graph: items and links (loaded on demand). */
+    val graph: GraphUi = GraphUi(),
+    /** Developer DB inspector. */
+    val devTables: List<Pair<String, Long>> = emptyList(),
+    val devTable: String? = null,
+    val devRows: List<Map<String, String?>> = emptyList(),
+    val devOffset: Int = 0,
+    /** Message whose Changes sheet is open, if any. */
+    val changesSheetFor: String? = null,
 )
+
+@Immutable
+data class VoiceCheckTryUi(
+    /** Someone other than the user spoke this one. */
+    val other: Boolean,
+    val score: Float,
+    /** VoiceMatch.Verdict name, lower case. */
+    val verdict: String,
+    val title: String,
+    /** A real comparison happened (not too short, not missing a print). */
+    val counted: Boolean,
+)
+
+@Immutable
+data class VoiceCheckUi(
+    /** idle | recording | analysing | done */
+    val phase: String = "idle",
+    val other: Boolean = false,
+    val level: Float = 0f,
+    val last: VoiceCheckTryUi? = null,
+    val tries: List<VoiceCheckTryUi> = emptyList(),
+    val tLo: Float = 0.60f,
+    val tHi: Float = 0.80f,
+    val reliable: Boolean = true,
+    val advice: String? = null,
+    /** How well the print separates the user from the other voice, once both were tried. */
+    val summary: String? = null,
+    val needsReenrol: Boolean = false,
+    val problem: String? = null,
+)
+
+@Immutable
+data class ReindexUi(val done: Int, val total: Int) {
+    val fraction: Float get() = if (total <= 0) 1f else (done.toFloat() / total).coerceIn(0f, 1f)
+}
+
+@Immutable
+data class WifiNetworkUi(val ssid: String?, val bssid: String?, val display: String)
+
+@Immutable
+data class PlaceUi(val id: String, val kind: String, val label: String, val networks: List<WifiNetworkUi>)
 
 /** A quoted message above the composer. [dayLabel] is set when it comes from another day. */
 @Immutable
@@ -86,6 +151,7 @@ data class VoiceUi(
     val heard: String = "",
     val reply: String = "",
     val problem: String? = null,
+    val notice: String? = null,
 )
 
 @Immutable
@@ -95,3 +161,12 @@ data class BackupUi(
     val isError: Boolean = false,
     val lastExportAt: Long? = null,
 )
+
+@Immutable
+data class GraphNodeUi(val id: String, val title: String, val type: String, val status: String, val body: String?)
+
+@Immutable
+data class GraphEdgeUi(val id: String, val src: String, val dst: String, val type: String)
+
+@Immutable
+data class GraphUi(val nodes: List<GraphNodeUi> = emptyList(), val edges: List<GraphEdgeUi> = emptyList(), val loadedAt: Long = 0L)

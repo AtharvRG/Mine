@@ -28,6 +28,7 @@ import com.anchor.mine.search.SafeWebSearchEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 /**
  * P1-01 (Patch C): Singleton Application Process Graph.
@@ -61,39 +62,107 @@ class AppGraph(
     val embedder = com.anchor.mine.retrieval.SwitchableEmbedder(LiteRtEmbedder(application))
     val modelManager = com.anchor.mine.models.ModelManager(application, appScope)
 
+    /** Re-index in progress: how far along, for the Models screen. Null when none is running. */
+    data class ReindexProgress(val done: Int, val total: Int, val version: String)
+
+    val reindexProgress = kotlinx.coroutines.flow.MutableStateFlow<ReindexProgress?>(null)
+    private val reindexLock = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var reindexJob: kotlinx.coroutines.Job? = null
+
     init {
         // Load the chosen embedding model off the main thread; search uses the fallback meanwhile.
-        appScope.launch(Dispatchers.IO) { activateEmbedder(storage.getSetting(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER)) }
+        appScope.launch(Dispatchers.IO) {
+            val chosen = storage.getSetting(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER)
+            if (!chosen.isNullOrBlank() && !activateEmbedder(chosen)) {
+                // Say why on the Models screen instead of silently searching with the fallback.
+                storage.saveSetting("ui.models.embedder_error", embedder.lastError ?: "The chosen search model is missing. Download it again in Models.")
+            }
+            // A re-index that was cut short (app killed, phone restarted) carries on from where it
+            // stopped; on a fresh install or an upgrade this fills in anything never embedded.
+            if (storage.getSetting(KEY_REINDEX_DONE) != embedder.version) startReindex()
+        }
     }
 
-    /** Switches the embedder. Returns false when the model is missing or would not load. */
-    fun activateEmbedder(id: String?): Boolean {
-        val entry = id?.let { com.anchor.core.voice.ModelCatalog.byId(it) }?.takeIf { it.embed != null && modelManager.isInstalled(it) }
-        return embedder.use(entry, entry?.let { modelManager.dirOf(it) })
+    /**
+     * Starts the re-index for the active model in the process scope, so leaving the screen never
+     * stops it half-way. Runs are serialised by [reindexLock].
+     */
+    fun startReindex(): kotlinx.coroutines.Job {
+        // A run for an older model stops by itself once it sees the switch; this one waits on the
+        // lock, then indexes the new model. A second call for the same model just finds it done.
+        return appScope.launch(Dispatchers.IO) {
+            runCatching { reindexEmbeddings() }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else com.anchor.core.devlog.DevLog.event("job", "Re-index stopped", it.message) }
+        }.also { reindexJob = it }
+    }
+
+    /**
+     * Switches the embedder. Returns false when the model is missing or would not load; the
+     * previous model then stays in use and [SwitchableEmbedder.lastError] says why.
+     */
+    suspend fun activateEmbedder(id: String?): Boolean {
+        if (id.isNullOrBlank()) return embedder.use(null, null)
+        val entry = com.anchor.core.voice.ModelCatalog.byId(id)?.takeIf { it.embed != null }
+            ?: return false
+        if (!modelManager.isInstalled(entry)) return false
+        return embedder.use(entry, modelManager.dirOf(entry))
     }
 
     /**
      * Writes vectors for every open item and Soul fact with the active embedder. Run after a
      * switch: until it finishes, search falls back to keywords for anything not yet embedded.
+     *
+     * Resumable: items that already have a vector from this model are skipped, so a re-index cut
+     * short picks up where it stopped. When every item is done, vectors from older models are
+     * deleted (they can never be searched again) and the model is recorded as fully indexed.
      */
-    suspend fun reindexEmbeddings(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }) {
-        val nodes = storage.getAllActiveNodesPaged()
+    suspend fun reindexEmbeddings(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }) = reindexLock.withLock {
+        // Vectors are written under the version that made them, read once here, so a model that
+        // gets disabled half-way can't leave a mix of versions under one label.
+        val version = embedder.version
+        storage.saveSetting(KEY_REINDEX_TARGET, version)
+        // Private items are never embedded (the Gateway skips them too).
+        val nodes = storage.getAllActiveNodesPaged().filter { !it.localOnly }
         val facts = storage.getActiveSoulFacts(includeLocalOnly = true)
+        val haveNodes = storage.embeddedOwnerIds("node", version)
+        val haveFacts = storage.embeddedOwnerIds("soul_fact", version)
+        val todoNodes = nodes.filter { it.id !in haveNodes }
+        val todoFacts = facts.filter { it.id !in haveFacts }
         val total = nodes.size + facts.size
-        var done = 0
-        for (n in nodes) {
-            embedder.embed(listOf(n.title), com.anchor.core.retrieval.Embedder.Kind.DOCUMENT).firstOrNull()?.let {
-                storage.saveEmbedding("node", n.id, embedder.version, it)
-            }
-            onProgress(++done, total)
+        var done = total - todoNodes.size - todoFacts.size
+        fun report() {
+            onProgress(done, total)
+            reindexProgress.value = if (done < total) ReindexProgress(done, total, version) else null
         }
-        for (f in facts) {
-            embedder.embed(listOf(f.statement), com.anchor.core.retrieval.Embedder.Kind.DOCUMENT).firstOrNull()?.let {
-                storage.saveEmbedding("soul_fact", f.id, embedder.version, it)
+        report()
+        // Items the model couldn't embed this time; while any remain the pass isn't complete.
+        var missed = 0
+        try {
+            for (n in todoNodes) {
+                if (embedder.version != version) return@withLock
+                val v = embedder.embed(listOf(n.title), com.anchor.core.retrieval.Embedder.Kind.DOCUMENT).firstOrNull()
+                if (v != null && embedder.version == version) storage.saveEmbedding("node", n.id, version, v) else missed++
+                done++
+                report()
             }
-            onProgress(++done, total)
+            for (f in todoFacts) {
+                if (embedder.version != version) return@withLock
+                val v = embedder.embed(listOf(f.statement), com.anchor.core.retrieval.Embedder.Kind.DOCUMENT).firstOrNull()
+                if (v != null && embedder.version == version) storage.saveEmbedding("soul_fact", f.id, version, v) else missed++
+                done++
+                report()
+            }
+            // Only a clean, complete pass under the same model marks it done and clears the old.
+            if (missed == 0 && embedder.version == version && embedder.lastError == null) {
+                storage.saveSetting(KEY_REINDEX_DONE, version)
+                val removed = storage.deleteEmbeddingsExcept(version)
+                if (removed > 0) com.anchor.core.devlog.DevLog.event("job", "Old search vectors removed", "$removed from earlier models")
+            }
+        } finally {
+            reindexProgress.value = null
         }
     }
+
     val hybridRetriever = HybridRetriever(storage, embedder, clock, dateResolver)
     val scheduler = AndroidAlarmScheduler(application)
     val webSearchEngine = SafeWebSearchEngine()
@@ -139,6 +208,14 @@ class AppGraph(
             com.anchor.mine.nudge.CallStateReceiver.setCallReceiverEnabled(application, enabled)
         }
     }
+
+    /** Phase 7: the graph around what the user says goes into chat context (hybrid search when the embedder is loaded). */
+    val graphContext = com.anchor.core.graph.GraphContext(storage, clock, search = { q, n -> hybridRetriever.search(q, n) })
+        .also { contextBuilder.graphContext = it }
+
+    /** Phase 7: closed roots, the weekly gardener and learning from answers, all through the gateway. */
+    val graphReasoner = com.anchor.core.graph.GraphReasoner(storage, clock, com.anchor.core.graph.GatewayGraphActions(gateway, storage, clock))
+        .also { chatController.graphReasoner = it }
 
     val reliabilityManager: ReliabilityManager = ReliabilityManager(
         storage = storage,
@@ -207,5 +284,30 @@ class AppGraph(
         } catch (t: Throwable) {
             android.util.Log.w("AppGraph", "Failed to register network callback: ${t.message}")
         }
+
+        // A fresh chat every day: when the user's day turns over (at their day-start time) the
+        // open chat re-reads storage and shows the new, empty day. Woken right at the boundary,
+        // and at least once a minute so a changed clock, timezone or day window is caught too.
+        appScope.launch(Dispatchers.Default) {
+            var lastKey: String? = null
+            while (true) {
+                val wait = runCatching {
+                    val now = clock.now()
+                    val rule = storage.getEffectiveDayRule(now)
+                    val key = com.anchor.core.time.DayRollover.computeDayKey(now, rule)
+                    if (lastKey != null && key != lastKey) chatController.onAction(com.anchor.core.ui.UiAction.ExternalMessagesChanged)
+                    lastKey = key
+                    (com.anchor.core.time.DayRollover.getNextRollover(now, rule) - now + 1_000L).coerceIn(5_000L, 60_000L)
+                }.getOrDefault(60_000L)
+                kotlinx.coroutines.delay(wait)
+            }
+        }
+    }
+
+    companion object {
+        /** Model version a re-index was last started for. */
+        const val KEY_REINDEX_TARGET = "embed.reindex.target"
+        /** Model version whose re-index finished; differs from the active one while one is due. */
+        const val KEY_REINDEX_DONE = "embed.reindex.done"
     }
 }
