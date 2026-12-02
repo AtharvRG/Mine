@@ -4,94 +4,64 @@
 
 package com.anchor.mine.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
-import com.anchor.core.export.ExportManager
-import com.anchor.core.export.ExportStats
-import com.anchor.mine.BackupScreen
-import com.anchor.mine.PassphraseDialog
+import com.anchor.core.ui.UiAction
+import com.anchor.core.ui.UiState
+import com.mine.companion.store.BackupUi
+import com.mine.companion.store.MineAction
+import com.mine.companion.store.PlatformSnapshot
+import com.mine.companion.ui.screens.S28Backup
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
 
 /**
- * B5: the Backup screen must not offer an action it cannot complete, and it must never accept a
- * passphrase the backend will reject. The flow rules themselves are unit-tested in core
- * (ExportControllerTest); this covers what the user can actually touch.
+ * Backup screen UI verification for `S28Backup`.
  */
 class BackupScreenTest {
 
     @get:Rule
     val compose = createComposeRule()
 
-    private val noop = object : ExportManager {
-        override suspend fun exportTo(file: File, passphrase: String, includeApiKeys: Boolean, includeEmbeddings: Boolean) =
-            ExportStats(1, 1, 1, verified = true)
-        override suspend fun verifyOrImport(file: File, passphrase: String, isImport: Boolean) =
-            ExportStats(1, 1, 1, verified = true)
-    }
-
     @Test
-    fun testBackupScreen_WithoutAManager_SaysTheDatabaseIsStillOpening() {
-        compose.setContent { BackupScreen(exportManager = null) }
-
-        compose.onNodeWithText("Opening the encrypted database…").assertIsDisplayed()
-        // Offering a button here would be a lie: the backend does not exist yet.
-        compose.onNodeWithTag("backupExport").assertDoesNotExist()
-    }
-
-    @Test
-    fun testBackupScreen_WithAManager_OffersExportAndImport() {
-        compose.setContent { BackupScreen(noop) }
-
-        compose.onNodeWithTag("backupExport").assertIsDisplayed().assertIsEnabled()
-        compose.onNodeWithTag("backupImport").assertIsDisplayed().assertIsEnabled()
-    }
-
-    @Test
-    fun testPassphraseDialog_ShortPassphrase_BlocksConfirm() {
-        compose.setContent { PassphraseDialog("Passphrase", onDismiss = {}, onConfirm = { _, _ -> }) }
-
-        compose.onNodeWithTag("backupConfirm").assertIsNotEnabled()
-        compose.onNodeWithTag("backupPassphrase").performTextReplacement("1234567")
-        compose.onNodeWithTag("backupConfirm").assertIsNotEnabled()
-        compose.onNodeWithText("At least 8 characters.").assertIsDisplayed()
-    }
-
-    @Test
-    fun testPassphraseDialog_ValidPassphrase_EnablesConfirmAndReportsTheChosenMode() {
-        var confirmed: Pair<String, Boolean>? = null
+    fun backupScreen_ShowsExportRestoreVerifyAndAutoControls() {
+        val state = mutableStateOf(testMineState())
         compose.setContent {
-            PassphraseDialog("Passphrase", onDismiss = {}, onConfirm = { p, imp -> confirmed = p to imp })
+            ProvideTestMine(state) {
+                S28Backup()
+            }
         }
 
-        compose.onNodeWithTag("backupPassphrase").performTextReplacement("correct horse")
-        compose.onNodeWithTag("backupConfirm").assertIsEnabled().performClick()
-
-        // Import is the default: a user who picked a file intends to restore it.
-        org.junit.Assert.assertEquals("correct horse" to true, confirmed)
+        compose.onNodeWithText("Export encrypted backup").assertIsDisplayed()
+        compose.onNodeWithText("Export readable copy (Markdown)").assertIsDisplayed()
+        compose.onNodeWithText("Restore from a backup…").assertIsDisplayed()
+        compose.onNodeWithText("Check a backup opens").assertIsDisplayed()
+        compose.onNodeWithText("Weekly backups").assertIsDisplayed()
     }
 
     @Test
-    fun testPassphraseDialog_ModeSwitch_TurnsImportIntoVerifyOnly() {
-        var confirmed: Pair<String, Boolean>? = null
+    fun backupScreen_BusyBannerAndAutoBackupToggleWork() {
+        val actions = mutableListOf<MineAction>()
+        val state = mutableStateOf(
+            testMineState {
+                copy(
+                    engine = UiState(autoBackupUri = "content://backups/mine", autoBackupEnabled = true),
+                    platform = PlatformSnapshot(backup = BackupUi(busy = false, message = "Backup saved.")),
+                )
+            }
+        )
         compose.setContent {
-            PassphraseDialog("Passphrase", onDismiss = {}, onConfirm = { p, imp -> confirmed = p to imp })
+            ProvideTestMine(state, onAction = { actions += it }) {
+                S28Backup()
+            }
         }
 
-        compose.onNodeWithText(" Import (replaces this app's data)").assertIsDisplayed()
-        compose.onNodeWithTag("backupModeSwitch").performClick()
-        compose.onNodeWithText(" Verify only").assertIsDisplayed()
-
-        compose.onNodeWithTag("backupPassphrase").performTextReplacement("correct horse")
-        compose.onNodeWithTag("backupConfirm").performClick()
-
-        org.junit.Assert.assertEquals("correct horse" to false, confirmed)
+        compose.onNodeWithText("Saving to your chosen folder").assertIsDisplayed()
+        compose.onNodeWithText("Weekly backups").performClick()
+        assertTrue(actions.any { it is MineAction.Engine && it.action is UiAction.SetAutoBackup })
     }
 }

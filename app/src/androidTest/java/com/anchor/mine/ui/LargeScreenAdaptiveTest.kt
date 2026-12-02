@@ -4,9 +4,9 @@
 
 package com.anchor.mine.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import com.anchor.core.insights.ActivityHeatStrip
 import com.anchor.core.insights.DayBucket
@@ -17,9 +17,13 @@ import com.anchor.core.insights.MonthlyReviewStats
 import com.anchor.core.insights.MoodPoint
 import com.anchor.core.insights.WeeklyReviewStats
 import com.anchor.core.ui.UiState
+import com.mine.companion.ui.screens.S40Insights
 import org.junit.Rule
 import org.junit.Test
 
+/**
+ * Verifies analytics rendering and empty state on `S40Insights`.
+ */
 class LargeScreenAdaptiveTest {
 
     @get:Rule
@@ -37,11 +41,8 @@ class LargeScreenAdaptiveTest {
                 cancelledCount = 0,
                 carriedOverCount = 2,
                 completionRate = 0.8f,
-                dailyBars = listOf(
-                    DayBucket("2026-11-12", 5, 4),
-                    DayBucket("2026-11-13", 5, 4)
-                ),
-                wins = listOf("Completed Project Titanium")
+                dailyBars = listOf(DayBucket("2026-11-12", 5, 4), DayBucket("2026-11-13", 5, 4)),
+                wins = listOf("Completed Project Titanium"),
             ),
             monthlyReview = MonthlyReviewStats(
                 startMs = 1_700_000_000_000L - 30 * 86_400_000L,
@@ -53,53 +54,37 @@ class LargeScreenAdaptiveTest {
                 carriedOverCount = 5,
                 completionRate = 0.875f,
                 weeklyCompletions = listOf(10, 8, 9, 8),
-                topHabitWins = listOf("Morning Jog")
+                topHabitWins = listOf("Morning Jog"),
             ),
-            goalProgress = listOf(
-                GoalProgress("g1", "Complete Project Titanium", 10, 8, 0.8f)
-            ),
-            habitStreaks = listOf(
-                HabitStreakSummary("h1", "Morning Jog", 5, 12, 1_700_000_000_000L, null)
-            ),
-            activityHeatStrip = ActivityHeatStrip(
-                hourlyCounts = List(24) { if (it in 9..17) 5 else 0 },
-                peakHour = 14,
-                totalActions = 45
-            ),
-            moodTrends = listOf(
-                MoodPoint("2026-11-13", 0.75f, "Great day", 1_700_000_000_000L)
-            )
+            goalProgress = listOf(GoalProgress("g1", "Complete Project Titanium", 10, 8, 0.8f)),
+            habitStreaks = listOf(HabitStreakSummary("h1", "Morning Jog", 5, 12, 1_700_000_000_000L, null)),
+            activityHeatStrip = ActivityHeatStrip(hourlyCounts = List(24) { if (it in 9..17) 5 else 0 }, peakHour = 14, totalActions = 45),
+            moodTrends = listOf(MoodPoint("2026-11-13", 0.75f, "Great day", 1_700_000_000_000L)),
         )
 
+        val state = mutableStateOf(testMineState { copy(engine = UiState(latestInsightsReport = dummyReport)) })
         compose.setContent {
-            InsightsScreen(
-                state = UiState(latestInsightsReport = dummyReport),
-                onAction = {}
-            )
+            ProvideTestMine(state) {
+                S40Insights()
+            }
         }
 
-        compose.onNodeWithTag("insightsScreen").assertIsDisplayed()
-        compose.onNodeWithText("Completion Velocity").assertIsDisplayed()
+        compose.onNodeWithText("Your week").assertIsDisplayed()
         compose.onNodeWithText("80%").assertIsDisplayed()
-        compose.onNodeWithText("Daily Created vs Closed").assertIsDisplayed()
-        compose.onNodeWithText("24-Hour Activity Heat Strip").assertIsDisplayed()
-        compose.onNodeWithText("Active Goals & Subtasks").assertIsDisplayed()
-        compose.onNodeWithText("Complete Project Titanium").assertIsDisplayed()
-        compose.onNodeWithText("Habit Streaks").assertIsDisplayed()
-        compose.onNodeWithText("Morning Jog").assertIsDisplayed()
+        compose.onNodeWithText("8").assertIsDisplayed()
+        compose.onNodeWithText("10").assertIsDisplayed()
+        compose.onNodeWithText("Busiest around 14:00.").assertIsDisplayed()
     }
 
     @Test
-    fun testInsightsScreen_EmptyReport_RendersCalculatePrompt() {
+    fun testInsightsScreen_EmptyReport_RendersGatheringHint() {
+        val state = mutableStateOf(testMineState { copy(engine = UiState(latestInsightsReport = null)) })
         compose.setContent {
-            InsightsScreen(
-                state = UiState(latestInsightsReport = null),
-                onAction = {}
-            )
+            ProvideTestMine(state) {
+                S40Insights()
+            }
         }
 
-        compose.onNodeWithTag("insightsScreen").assertIsDisplayed()
-        compose.onNodeWithText("No insights generated yet for this period.").assertIsDisplayed()
-        compose.onNodeWithText("Calculate Insights").assertIsDisplayed()
+        compose.onNodeWithText("Gathering your week").assertIsDisplayed()
     }
 }

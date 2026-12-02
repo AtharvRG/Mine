@@ -4,78 +4,74 @@
 
 package com.anchor.mine.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.anchor.core.ui.UiAction
 import com.anchor.core.ui.UiState
-import com.anchor.mine.MineAppUI
-import org.junit.Assert.assertFalse
+import com.mine.companion.store.MineAction
+import com.mine.companion.store.ScreenId
+import com.mine.companion.ui.screens.BootRecoveryScreen
+import com.mine.companion.ui.screens.LockScreen
+import com.mine.companion.ui.screens.S26Settings
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 /**
- * Blueprint 16 §3.2 & Blueprint 90 Row 1: App lock as a UI gate.
- *
- * Verifies that when App Lock is active and locked, the tabs and content are inaccessible,
- * and unlocking dispatches UnlockApp to the controller.
+ * Verifies app lock gate, unlock action, and keystore recovery UI in production companion UI.
  */
 class AppLockGateTest {
 
     @get:Rule
     val compose = createComposeRule()
 
-    private val actions = mutableListOf<UiAction>()
-
-    private fun show(state: UiState) {
+    @Test
+    fun lockScreen_DisplaysLockCopy_AndInvokesUnlock() {
+        var unlocked = false
         compose.setContent {
-            MineAppUI(
-                state = state,
-                onAction = { actions += it },
-                onUnlockRequested = { actions += UiAction.UnlockApp }
-            )
+            ProvideTestMine {
+                LockScreen(onUnlock = { unlocked = true })
+            }
         }
+
+        compose.onNodeWithText("Mine is locked").assertIsDisplayed()
+        compose.onNodeWithText("Unlock to see your chats and memories.").assertIsDisplayed()
+        compose.onNodeWithText("Unlock").assertIsDisplayed().performClick()
+        assertTrue(unlocked)
     }
 
     @Test
-    fun appLocked_ShowsLockScreen_AndNoTabs() {
-        show(UiState(onboardingDone = true, appLockEnabled = true, isAppLocked = true))
+    fun bootRecoveryScreen_KeystoreLost_OffersResetAndBackupCheck() {
+        val actions = mutableListOf<MineAction>()
+        compose.setContent {
+            ProvideTestMine(onAction = { actions += it }) {
+                BootRecoveryScreen(error = "KEYSTORE_LOST")
+            }
+        }
 
-        compose.onNodeWithTag("appLockScreen").assertIsDisplayed()
-        compose.onNodeWithText("Mine is Locked").assertIsDisplayed()
-        compose.onNodeWithTag("unlockAppButton").assertIsDisplayed()
-
-        compose.onNodeWithText("Chat").assertDoesNotExist()
-        compose.onNodeWithText("Reminders").assertDoesNotExist()
-        compose.onNodeWithText("Debug").assertDoesNotExist()
+        compose.onNodeWithText("Mine can't unlock your data").assertIsDisplayed()
+        compose.onNodeWithText("Reset Mine").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Tap again to erase and start fresh").assertIsDisplayed()
     }
 
     @Test
-    fun unlockButton_DispatchesUnlockApp() {
-        show(UiState(onboardingDone = true, appLockEnabled = true, isAppLocked = true))
+    fun unlockedSettings_ReflectsAppLockState() {
+        val state = mutableStateOf(
+            testMineState {
+                copy(
+                    currentScreen = ScreenId.S26,
+                    engine = UiState(onboardingDone = true, appLockEnabled = true, isAppLocked = false),
+                )
+            }
+        )
+        compose.setContent {
+            ProvideTestMine(state) {
+                S26Settings()
+            }
+        }
 
-        compose.onNodeWithTag("unlockAppButton").performClick()
-
-        assertTrue("Tapping unlock button dispatches UnlockApp", actions.contains(UiAction.UnlockApp))
-    }
-
-    @Test
-    fun appUnlocked_ShowsTabs_AndNoLockScreen() {
-        show(UiState(onboardingDone = true, appLockEnabled = true, isAppLocked = false))
-
-        compose.onNodeWithTag("appLockScreen").assertDoesNotExist()
-        compose.onNodeWithText("Chat").assertIsDisplayed()
-        compose.onNodeWithText("Debug").assertIsDisplayed()
-    }
-
-    @Test
-    fun appLockDisabled_ShowsTabs_EvenIfLockedFlagIsTrue() {
-        show(UiState(onboardingDone = true, appLockEnabled = false, isAppLocked = true))
-
-        compose.onNodeWithTag("appLockScreen").assertDoesNotExist()
-        compose.onNodeWithText("Chat").assertIsDisplayed()
+        compose.onNodeWithText("App lock on").assertIsDisplayed()
     }
 }

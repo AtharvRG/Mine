@@ -4,82 +4,71 @@
 
 package com.anchor.mine.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.anchor.core.ui.UiAction
 import com.anchor.core.ui.UiState
-import com.anchor.mine.DebugScreen
-import org.junit.Assert.assertEquals
+import com.mine.companion.store.MineAction
+import com.mine.companion.store.PlatformSnapshot
+import com.mine.companion.ui.screens.S30Debug
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 /**
- * Blueprint 92 §2 (About & updates) & Blueprint 52 §3.4 (Settings controls in DebugScreen).
+ * Diagnostics (`S30Debug`) UI & destructive-reset guard verification.
  */
 class DebugScreenTest {
 
     @get:Rule
     val compose = createComposeRule()
 
-    private val actions = mutableListOf<UiAction>()
-
-    private fun show(state: UiState) {
-        compose.setContent {
-            DebugScreen(
-                state = state,
-                onAction = { actions += it }
-            )
-        }
-    }
-
     @Test
-    fun debugScreen_RendersSectionsAndAboutDetails() {
-        show(UiState(onboardingDone = true, debugStats = "Nodes: 12\nReminders: 3"))
-
-        compose.onNodeWithText("=== Privacy & Security ===").assertIsDisplayed()
-        compose.onNodeWithTag("appLockSwitch").assertIsDisplayed()
-        compose.onNodeWithTag("blockScreenshotsSwitch").assertIsDisplayed()
-
-        compose.onNodeWithText("=== AI & Performance ===").assertIsDisplayed()
-        compose.onNodeWithTag("compactModeSwitch").assertIsDisplayed()
-
-        compose.onNodeWithText("=== About Mine ===").assertIsDisplayed()
-        compose.onNodeWithTag("aboutVersion").assertIsDisplayed()
-        compose.onNodeWithTag("aboutSchemaVersion").assertIsDisplayed()
-        compose.onNodeWithTag("aboutExportVersion").assertIsDisplayed()
-        compose.onNodeWithTag("aboutLicense").assertIsDisplayed()
-        compose.onNodeWithTag("checkForUpdatesButton").assertIsDisplayed()
-
-        compose.onNodeWithText("=== Storage Stats ===").assertIsDisplayed()
-        compose.onNodeWithTag("storageStatsText").assertIsDisplayed()
-        compose.onNodeWithTag("refreshStatsButton").assertIsDisplayed()
-    }
-
-    @Test
-    fun togglingSettings_DispatchesActions() {
-        show(UiState(onboardingDone = true, appLockEnabled = true, relockTimeoutSec = 60))
-
-        compose.onNodeWithTag("appLockSwitch").performClick()
-        assertTrue("Dispatches SetAppLock", actions.any { it is UiAction.SetAppLock && !it.enabled })
-
-        compose.onNodeWithTag("blockScreenshotsSwitch").performClick()
-        assertTrue("Dispatches SetBlockScreenshots", actions.any { it is UiAction.SetBlockScreenshots && it.enabled })
-
-        compose.onNodeWithTag("compactModeSwitch").performClick()
-        assertTrue("Dispatches SetCompactMode", actions.any { it is UiAction.SetCompactMode && it.enabled })
-
-        compose.onNodeWithTag("relockTimeout-300").performClick()
-        assertEquals(
-            "Dispatches SetRelockTimeout(300)",
-            UiAction.SetRelockTimeout(300),
-            actions.filterIsInstance<UiAction.SetRelockTimeout>().firstOrNull()
+    fun debugScreen_RendersSectionsAndStats() {
+        val state = mutableStateOf(
+            testMineState {
+                copy(
+                    engine = UiState(onboardingDone = true, debugStats = "Nodes: 12\nReminders: 3", selfTestStatus = "All clear"),
+                    platform = PlatformSnapshot(micGranted = true, notificationsGranted = true),
+                )
+            }
         )
+        compose.setContent {
+            ProvideTestMine(state) {
+                S30Debug()
+            }
+        }
 
-        compose.onNodeWithTag("refreshStatsButton").performClick()
-        assertTrue("Dispatches RefreshStats", actions.contains(UiAction.RefreshStats))
+        compose.onNodeWithText("Diagnostics").assertIsDisplayed()
+        compose.onNodeWithText("Proactive gate").assertIsDisplayed()
+        compose.onNodeWithText("Nodes: 12\nReminders: 3").assertIsDisplayed()
+        compose.onNodeWithText("Refresh").assertIsDisplayed()
+    }
+
+    @Test
+    fun resetDatabase_RequiresTypingDELETE() {
+        val actions = mutableListOf<MineAction>()
+        val state = mutableStateOf(testMineState())
+        compose.setContent {
+            ProvideTestMine(state, onAction = { actions += it }) {
+                S30Debug()
+            }
+        }
+
+        compose.onNodeWithText("Refresh").performClick()
+        assertTrue(actions.any { it == MineAction.Engine(UiAction.RefreshStats) })
+
+        compose.onNodeWithText("Reset database…").performClick()
+        compose.onNodeWithText("Erase everything permanently").assertIsNotEnabled()
+
+        compose.onNodeWithText("Type DELETE").performTextInput("DELETE")
+        compose.onNodeWithText("Erase everything permanently").assertIsEnabled().performClick()
+        assertTrue(actions.any { it == MineAction.Engine(UiAction.ConfirmResetDatabase(true)) })
     }
 }

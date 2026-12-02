@@ -1,6 +1,23 @@
 # TASKS (one at a time, smallest first). Status: [ ] open, [~] in progress, [x] done+reviewed
 Specs for R1-R10: docs/agent/work/session1-remediation-spec.md. Read the task's section before starting.
 
+## Comprehensive Audit, X-Vector Calibration, ONNX/Shader Optimization, Phosphor Icons & Verification (2026-12-02)
+[x] Permissions, Haptics & Biometric Alignment (D-227)
+    [x] Keep `Motion.kt` haptics, alarm vibration, `VIBRATE` and `USE_BIOMETRIC`; harden `MainActivity.showBiometricPrompt` failure handling and update `CLAUDE.md`, `ManifestPermissionTest`, and `DECISIONS.md`.
+[x] X-Vector Enrollment, CAM++ Conditioning & 4-Band Match Telemetry
+    [x] Add `VoiceAudioPrep`, calibrate `VoiceEnrollment` (`TOO_SHORT = 1600 ms`) and `VoiceMatch` (4 qualitative bands + `devMode` telemetry).
+    [x] Fix `SherpaVoiceEngine.getInstance()` speaker-only installs; add `AudioRecorderHelper.claimForegroundMic()` before startup; add `VoiceEnrollmentSession.saveWithError` SQLite readback check.
+[x] ONNX Runtime, Woof TTS & Retrieval Optimization
+    [x] Add `OrtRuntime.createSessionOptions()` (XNNPACK + bounded intra-op threads, `allow_spinning=0`), close `SessionOptions`, batch `OnnxEmbedder` & `AppGraph.reindexEmbeddings`, reuse `WoofOrtGraphs` buffers/maps, synchronize `HfTokenizer.ByteBpe.cache`, and share `HybridRetriever` `nodeCache`.
+[x] Updater, Export Security, Chat Flow & Cleanup
+    [x] Delete `WhatsNewCatalog`, move parsing to `ReleaseNotesParser`, harden `UpdateManager` (skip prereleases, fetch/cache `CHANGELOG.md`, HTTPS redirect guard, download cancellation guard) + `AppMigrations` `KEY_POST_UPDATE_CODE` popup trigger.
+    [x] Fix `AndroidExportManager.isCredentialMetaKey`, `ChatController.extractReplyFromJsonStream` trailing backslash decode, `ProviderOrchestrator` single-parse JSON, Wi-Fi `?:` toast inversion (`MainViewModel`, `MineStore`), and decompose `ChatController.executeChatTurn`.
+    [x] Migrate UI icons from `Lucide.kt` to `com.adamglin:phosphor-icon:1.0.0` (`MineIcons.kt`), optimize AGSL shaders & hosts, wrap `AssistantTurn` in Option A container (`S15S16Chat.kt`), remove dead legacy UI/theme files & all embedded emojis, and clear compiler warnings.
+[x] No-Device Tests & Verification
+    [x] Rewrite 9 Compose UI `androidTest` files + `TestMineHarness.kt` (`:app:compileDebugAndroidTestKotlin` passes); replace tautological test in `SherpaVoiceEngineTest` and add `VoiceAudioPrepTest`, `ChatControllerStressTest`, `SettingsAndGatewayStressTest`, `HfTokenizerAndRetrieverStressTest`, `ExportKeyFilterTest`, `UpdateManagerLogicTest`.
+    [x] Verification (exit 0): `:core:test` (846/846), `:app:testDebugUnitTest` (60/60), `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (0 errors), `:app:connectedGateFixtures` (4/4), `:app:assembleDebug`, `:app:compileReleaseKotlin`, `:app:minifyReleaseWithR8`.
+[ ] Physical Android 14+ Device Gate (`:app:connectedDebugAndroidTest`, hardware CAM++ x-vector enrollment/match, ONNX embedder/Woof latency, alarm vibration & haptics) — awaiting physical device connection.
+
 ## Chat, Day, Edit, Origin, Embedder & Voice-Check Release (`mine-release-2026-11-28`)
 [x] Apply 65 files from `CHANGED_FILES.txt` in `C:\Users\Banespire\Downloads\New folder\mine-release-2026-11-28`
     [x] Fix `java.util.zip` shadowing in `app/build.gradle.kts`.

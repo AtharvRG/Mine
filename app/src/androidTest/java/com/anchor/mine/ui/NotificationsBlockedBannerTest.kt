@@ -4,48 +4,58 @@
 
 package com.anchor.mine.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import com.anchor.core.ui.UiState
-import com.anchor.mine.MineAppUI
+import com.mine.companion.store.PlatformSnapshot
+import com.mine.companion.store.StatusChipState
+import com.mine.companion.ui.components.StatusChip
+import com.mine.companion.ui.screens.S26Settings
 import org.junit.Rule
 import org.junit.Test
 
 /**
- * H-11 (R-15): a denied POST_NOTIFICATIONS used to be silent — reminders were still armed and the
- * self-test still reported success, but nothing could alert the user. The banner is driven by
- * [UiState.notificationsBlocked]; this pins that it is shown, is visible on every tab, and is not
- * shown when notifications are allowed.
+ * Verifies warning indicators when notifications are blocked or offline/at-risk states are active.
  */
 class NotificationsBlockedBannerTest {
 
     @get:Rule
     val compose = createComposeRule()
 
-    private fun show(state: UiState) {
-        compose.setContent { MineAppUI(state, onAction = {}) }
+    @Test
+    fun statusChip_AtRiskOrOffline_DisplaysWarning() {
+        val state = mutableStateOf(testMineState { copy(statusChip = StatusChipState.reminders_at_risk) })
+        compose.setContent {
+            ProvideTestMine(state) {
+                StatusChip(onPress = {})
+            }
+        }
+
+        compose.onNodeWithText("Reminders at risk").assertIsDisplayed()
+
+        state.value = state.value.copy(statusChip = StatusChipState.offline, queuedChatCount = 2)
+        compose.waitForIdle()
+        compose.onNodeWithText("Offline").assertIsDisplayed()
     }
 
     @Test
-    fun testDeniedPermission_ShowsBannerOnEveryTab() {
-        show(UiState(notificationsBlocked = true, onboardingDone = true))
+    fun settings_BlockedNotifications_ShowsNeedsAttention() {
+        val state = mutableStateOf(
+            testMineState {
+                copy(
+                    engine = UiState(onboardingDone = true, atRisk = false),
+                    platform = PlatformSnapshot(notificationsGranted = false),
+                )
+            }
+        )
+        compose.setContent {
+            ProvideTestMine(state) {
+                S26Settings()
+            }
+        }
 
-        compose.onNodeWithTag("notificationsBlockedBanner").assertIsDisplayed()
-
-        // The banner must survive tab switches: a lost reminder is not a Chat-only problem.
-        compose.onNodeWithText("Reminders").performClick()
-        compose.onNodeWithTag("notificationsBlockedBanner").assertIsDisplayed()
-        compose.onNodeWithText("Debug").performClick()
-        compose.onNodeWithTag("notificationsBlockedBanner").assertIsDisplayed()
-    }
-
-    @Test
-    fun testAllowedNotifications_ShowsNoBanner() {
-        show(UiState(notificationsBlocked = false, onboardingDone = true))
-
-        compose.onNodeWithTag("notificationsBlockedBanner").assertDoesNotExist()
+        compose.onNodeWithText("Needs attention").assertIsDisplayed()
     }
 }

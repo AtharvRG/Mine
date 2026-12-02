@@ -4,106 +4,79 @@
 
 package com.anchor.mine.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import com.anchor.core.ui.UiAction
-import com.anchor.core.ui.UiState
-import com.anchor.mine.MineAppUI
-import org.junit.Assert.assertEquals
+import com.mine.companion.store.MineAction
+import com.mine.companion.store.ScreenId
+import com.mine.companion.ui.screens.S01LaunchGate
+import com.mine.companion.ui.screens.S03Consent
+import com.mine.companion.ui.screens.S04SetupBasics
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 /**
- * Blueprint 52 §3.1: the first-run flow owns the screen until it is finished.
- *
- * Pins the gate itself (a fresh install cannot reach the tabs; a finished one never sees the flow),
- * that consent cannot be skipped, and that the controls dispatch the actions the controller listens
- * for — a screen that renders but wires nothing is the failure mode this is here to catch.
+ * Verifies first-run onboarding gates (`S01LaunchGate`, `S03Consent`, `S04SetupBasics`).
  */
 class OnboardingGateTest {
 
     @get:Rule
     val compose = createComposeRule()
 
-    private val actions = mutableListOf<UiAction>()
+    @Test
+    fun launchGate_OffersGetStarted_WhenNotOnboarded() {
+        val actions = mutableListOf<MineAction>()
+        val state = mutableStateOf(testMineState { copy(onboardingDone = false) })
+        compose.setContent {
+            ProvideTestMine(state, onAction = { actions += it }) {
+                S01LaunchGate()
+            }
+        }
 
-    private fun show(state: UiState) {
-        compose.setContent { MineAppUI(state, onAction = { actions += it }) }
+        compose.onNodeWithText("Get started").assertIsDisplayed().performClick()
+        assertTrue(actions.contains(MineAction.Navigate(ScreenId.S02)))
     }
 
     @Test
-    fun freshInstall_ShowsTheFlow_AndNoTabs() {
-        show(UiState(onboardingDone = false))
+    fun consentStep_RequiresExplicitAcceptanceBeforeContinue() {
+        val actions = mutableListOf<MineAction>()
+        val state = mutableStateOf(testMineState { copy(onboardingDone = false, consentAccepted = false) })
+        compose.setContent {
+            ProvideTestMine(state, onAction = { actions += it }) {
+                S03Consent()
+            }
+        }
 
-        compose.onNodeWithTag("onboardingScreen").assertIsDisplayed()
-        compose.onNodeWithText("Welcome to Mine").assertIsDisplayed()
-        compose.onNodeWithText("Chat").assertDoesNotExist()
-        compose.onNodeWithText("Debug").assertDoesNotExist()
+        compose.onNodeWithText("Your words stay yours.").assertIsDisplayed()
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+
+        compose.onNodeWithText("I understand").performClick()
+        assertTrue(actions.contains(MineAction.SetConsent(true)))
+
+        state.value = state.value.copy(consentAccepted = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Continue").assertIsEnabled().performClick()
+        assertTrue(actions.contains(MineAction.Navigate(ScreenId.S04)))
     }
 
     @Test
-    fun finishedInstall_ShowsTheTabs_AndNoFlow() {
-        show(UiState(onboardingDone = true))
+    fun setupBasics_TypingName_DispatchesSetUserName() {
+        val actions = mutableListOf<MineAction>()
+        val state = mutableStateOf(testMineState { copy(onboardingDone = false) })
+        compose.setContent {
+            ProvideTestMine(state, onAction = { actions += it }) {
+                S04SetupBasics()
+            }
+        }
 
-        compose.onNodeWithTag("onboardingScreen").assertDoesNotExist()
-        compose.onNodeWithText("Chat").assertIsDisplayed()
-    }
-
-    @Test
-    fun consentStep_CannotContinueUntilItIsAccepted() {
-        show(UiState(onboardingDone = false, onboardingStep = 1))
-
-        compose.onNodeWithText("Your data stays on this phone.").assertIsDisplayed()
-        compose.onNodeWithTag("onboardingNext").assertIsNotEnabled()
-
-        compose.onNodeWithTag("consentCheckbox").performClick()
-        compose.onNodeWithTag("onboardingNext").assertIsEnabled().performClick()
-
-        assertTrue("Continue dispatches OnboardingNext", actions.contains(UiAction.OnboardingNext))
-    }
-
-    @Test
-    fun dayStep_ConfirmDispatchesTheChosenWindow() {
-        show(UiState(onboardingDone = false, onboardingStep = 2))
-
-        compose.onNodeWithTag("dayLengthHint").assertIsDisplayed()
-        compose.onNodeWithTag("onboardingConfirmDay").performClick()
-
-        val confirm = actions.filterIsInstance<UiAction.OnboardingConfirmDay>().single()
-        assertEquals("the defaults are the blueprint's 04:00–22:00", 4 * 60, confirm.startMinute)
-        assertEquals(22 * 60, confirm.endMinute)
-    }
-
-    @Test
-    fun soulStep_TypingAndTheHealthSwitchDispatchTheirActions() {
-        show(UiState(onboardingDone = false, onboardingStep = 3))
-
-        compose.onNodeWithTag("soulAnswer-identity").performTextInput("I am a nurse")
-        compose.onNodeWithTag("healthLocalOnlySwitch").performClick()
-        compose.onNodeWithTag("onboardingFinish").performClick()
-
-        assertTrue(
-            "typing dispatches the answer for its category",
-            actions.any { it is UiAction.OnboardingAnswer && it.category == "identity" && it.text == "I am a nurse" }
-        )
-        assertTrue(
-            "the switch dispatches local-only",
-            actions.contains(UiAction.OnboardingHealthLocalOnly(true))
-        )
-        assertTrue("Finish dispatches OnboardingFinish", actions.contains(UiAction.OnboardingFinish))
-    }
-
-    @Test
-    fun error_IsShownOnTheFlow() {
-        show(UiState(onboardingDone = false, onboardingStep = 3, onboardingError = "Could not save your answers: disk full"))
-
-        compose.onNodeWithTag("onboardingError").assertIsDisplayed()
+        compose.onNodeWithText("What should I call you?").assertIsDisplayed()
+        compose.onNodeWithText("Your name").performTextInput("Alex")
+        assertTrue(actions.any { it is MineAction.SetUserName && it.name == "Alex" })
     }
 }

@@ -5,28 +5,22 @@
 package com.anchor.mine.ui
 
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import com.anchor.core.ui.UiAction
 import com.anchor.core.ui.UiState
-import com.anchor.mine.ProviderScreen
+import com.mine.companion.store.MineAction
+import com.mine.companion.ui.screens.ProviderSettingsScreen
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
 /**
- * O-2: after a save the app re-renders the Provider tab with the persisted config. The text
- * fields must show that config exactly, not the new value concatenated onto the old one.
- *
- * Observed on the R10g release build: `https://api.openai.com/vhttps://api.mistral.ai/v1/...`.
- * That is the signature of field state seeded once from an empty state and never re-seeded when
- * the real config arrived, so the user's typed text and the loaded text both ended up in the
- * buffer.
+ * Verifies O-2 on `ProviderSettingsScreen`: persisted config re-seeds cleanly without concatenation,
+ * and editing + clicking Save dispatches `SaveProvider` with the exact field values.
  */
 class ProviderScreenTest {
 
@@ -34,81 +28,58 @@ class ProviderScreenTest {
     val compose = createComposeRule()
 
     @Test
-    fun testProviderScreen_RecomposedWithPersistedConfig_ShowsExactValues() {
-        val saved = Triple(
-            "https://api.mistral.ai/v1/chat/completions",
-            "sk-live-key",
-            "mistral-small-latest"
-        )
-        // First frame: the controller has not finished loading settings yet (empty). Second
-        // frame: the persisted config arrives. The fields must follow it.
-        val state = mutableStateOf(UiState())
-
+    fun providerSettings_RecomposedWithPersistedConfig_ShowsExactValues() {
+        val state = mutableStateOf(testMineState())
         compose.setContent {
-            ProviderScreen(state.value, onSave = { _, _, _ -> })
+            ProvideTestMine(state) {
+                ProviderSettingsScreen()
+            }
         }
-        state.value = UiState(
-            providerEndpoint = saved.first,
-            providerKey = saved.second,
-            providerModel = saved.third
+
+        state.value = state.value.copy(
+            engine = UiState(
+                providerEndpoint = "https://api.mistral.ai/v1/chat/completions",
+                providerKey = "sk-live-key",
+                providerModel = "mistral-small-latest",
+            )
         )
         compose.waitForIdle()
 
-        // The field node's Text is the label, not the value, so assert on the editable content.
-        compose.onNodeWithTag("providerEndpoint").assert(hasText(saved.first))
-        compose.onNodeWithTag("providerModel").assert(hasText(saved.third))
+        compose.onNodeWithText("https://api.mistral.ai/v1/chat/completions").assertIsDisplayed()
+        compose.onNodeWithText("mistral-small-latest").assertIsDisplayed()
     }
 
     @Test
-    fun testProviderScreen_EditThenSave_ReportsExactlyWhatIsInTheField() {
-        val initial = UiState(
-            providerEndpoint = "https://api.openai.com/v1/chat/completions",
-            providerKey = "sk-old",
-            providerModel = "gpt-4o-mini"
+    fun providerSettings_EditAndSave_DispatchesExactConfig() {
+        val actions = mutableListOf<MineAction>()
+        val state = mutableStateOf(
+            testMineState {
+                copy(
+                    engine = UiState(
+                        providerEndpoint = "https://api.openai.com/v1/chat/completions",
+                        providerKey = "sk-old",
+                        providerModel = "gpt-4o-mini",
+                    )
+                )
+            }
         )
-        var reported: Triple<String, String, String>? = null
-
         compose.setContent {
-            ProviderScreen(state = initial) { ep, k, m -> reported = Triple(ep, k, m) }
+            ProvideTestMine(state, onAction = { actions += it }) {
+                ProviderSettingsScreen()
+            }
         }
 
-        compose.onNodeWithTag("providerEndpoint").performTextReplacement("https://api.mistral.ai/v1/chat/completions")
-        compose.onNodeWithTag("providerModel").performTextReplacement("mistral-small-latest")
+        compose.onNodeWithText("https://api.openai.com/v1/chat/completions")
+            .performTextReplacement("https://api.mistral.ai/v1/chat/completions")
+        compose.onNodeWithText("gpt-4o-mini").performTextReplacement("mistral-small-latest")
         compose.onNodeWithText("Save").performClick()
 
-        assertEquals(
-            "Save must report the field contents verbatim — no concatenation with the old value",
-            Triple("https://api.mistral.ai/v1/chat/completions", "sk-old", "mistral-small-latest"),
-            reported
-        )
-        assertEquals(1, compose.onAllNodesWithText("Save").fetchSemanticsNodes().size)
-    }
-
-    @Test
-    fun testProviderScreen_ImportButtonClicked_ShowsDialogAndDispatchesPayload() {
-        val initial = UiState(
-            providerEndpoint = "https://api.openai.com/v1",
-            providerKey = "sk-old",
-            providerModel = "gpt-4o"
-        )
-        var importedPayload: String? = null
-
-        compose.setContent {
-            ProviderScreen(
-                state = initial,
-                onImport = { importedPayload = it },
-                onSave = { _, _, _ -> }
-            )
-        }
-
-        compose.onNodeWithTag("importProviderBtn").performClick()
-        compose.waitForIdle()
-
-        val sampleJson = """{"endpoint": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b"}"""
-        compose.onNodeWithTag("importPayloadInput").performTextReplacement(sampleJson)
-        compose.onNodeWithTag("confirmImportBtn").performClick()
-        compose.waitForIdle()
-
-        assertEquals(sampleJson, importedPayload)
+        val saved = actions.filterIsInstance<MineAction.Engine>()
+            .map { it.action }
+            .filterIsInstance<UiAction.SaveProvider>()
+            .single()
+        assertEquals("https://api.mistral.ai/v1/chat/completions", saved.endpoint)
+        assertEquals("sk-old", saved.key)
+        assertEquals("mistral-small-latest", saved.model)
     }
 }

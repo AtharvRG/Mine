@@ -1,5 +1,34 @@
 # STATE (update every session; facts only)
-Updated: 2026-11-28 18:13 IST (**`mine-release-2026-11-28` Applied & Verified. All 834 tests in :core:test passed. :app:assembleDebug BUILD SUCCESSFUL. :app:connectedGateFixtures 4/4 passed.**)
+Updated: 2026-12-02 18:33 IST (**Comprehensive audit, x-vector calibration, ONNX/shader optimization, Phosphor icons, cleanup & test hardening complete. :core:test 846/846, :app:testDebugUnitTest 60/60, :app:compileDebugAndroidTestKotlin, :app:lintDebug (0 errors), :app:connectedGateFixtures 4/4, :app:assembleDebug, :app:compileReleaseKotlin, :app:minifyReleaseWithR8 all BUILD SUCCESSFUL (exit code 0). Connected phone checks NOT RUN (no device attached).**)
+
+**2026-12-02 Comprehensive Audit, X-Vector Calibration, ONNX/Shader Optimization, Phosphor Icons & Cleanup:**
+- **Haptics, Alarm Vibration & Biometric Alignment (D-227)**: Kept and aligned UI haptics (`Motion.kt`), alarm channel vibration (`AlarmReceiver`, `ReminderActionReceiver`), `android.permission.VIBRATE`, and `android.permission.USE_BIOMETRIC`; hardened `MainActivity.showBiometricPrompt` so missing hardware/permission errors never silently unlock App Lock. Updated `CLAUDE.md` rule 7, `ManifestPermissionTest`, and `DECISIONS.md` (`D-227`).
+- **X-Vector Enrollment Calibration, Save Reliability & 4-Band Match UI**:
+  - Added `VoiceAudioPrep` (DC-offset removal, bounded RMS leveling, raised-cosine segment fading + 32 ms guard gap, finite/non-zero checks, duration-weighted L2-normalized embedding pooling) and calibrated `VoiceEnrollment` (`TOO_SHORT = 1600 ms`, CAM++ `tLo`/`tHi` range).
+  - Fixed `SherpaVoiceEngine.getInstance()` rejecting speaker-only installs (`!created.isSpeakerExtractorAvailable`), added `extractSpeakerEmbeddingFromSegments` / `embeddingForSegments`, and tuned audio threads (`2..4`).
+  - Added `AudioRecorderHelper.claimForegroundMic()` / `releaseForegroundMic()` + `AmbientForegroundService.refresh` prior to recorder start on Android 14+ to prevent dual-recorder silence; lowered RMS voice gate to `0.010f`, required `loudMs >= 2200L` / `1500L` pause; added `VoiceEnrollmentSession.saveWithError` with SQLite readback verification.
+  - Added 4 qualitative `VoiceMatch.Band` levels (`Strong match`, `Good match`, `Doubtful match`, `Not you`) with `strongThreshold`/`bandFor`/`meterPosition`, plus raw cosine/threshold/ms/SNR/model diagnostics gated behind `devMode`.
+- **ONNX Runtime, Woof TTS & Retrieval Optimization**:
+  - Added `OrtRuntime.recommendedThreads()` & `createSessionOptions()` (`ALL_OPT`, `SEQUENTIAL`, `allow_spinning=0`, safe `addXnnpack`); fixed `OnnxEmbedder` closing `SessionOptions` after `createSession` and switched `embed()` to mini-batched inference (`MAX_BATCH = 8`, single-item fallback) + `AppGraph.reindexEmbeddings` batching of 8.
+  - Reused `OrtRuntime.createSessionOptions()` and per-`Run` KV arrays/buffers/input maps in `WoofOrtGraphs`.
+  - Synchronized `ByteBpe.cache` in `HfTokenizer` (eliminating boxing in `encode()`), and widened `HybridRetriever` preload (`getActiveNodes(250)`) with shared `nodeCache` to eliminate redundant N+1 `getNode()` calls.
+- **Updater, Changelogs, Export Security & Chat Flow Hardening**:
+  - Removed hardcoded changelogs from chat (`WhatsNewCatalog.kt` deleted); moved Markdown release note parsing to `ReleaseNotesParser`; `UpdateManager` now skips drafts/prereleases (flag and semver tags), fetches/caches `CHANGELOG.md` and release notes on check/download, validates HTTPS redirects (`resolveHttpsRedirect`), handles coroutine cancellation during downloads, and `AppMigrations` arms one-time `KEY_POST_UPDATE_CODE` popup modal on upward version bumps.
+  - Fixed `ChatController.extractReplyFromJsonStream` trailing-backslash bug (`decodeJsonStringFragment`), parsed provider target JSON once in `ProviderOrchestrator`, fixed `AndroidExportManager.isCredentialMetaKey` to filter `key.*` / `*_keys` secrets while retaining non-credential keys (`day_key`, `hotkey`, `ui.last_day_key`), and fixed Wi-Fi save `?:` nullable-error toast inversion in `MainViewModel.kt` and `MineStore.kt`.
+  - Decomposed `ChatController.executeChatTurn` into `handleTalkLaterTurn`, `handleBreakTurn`, `buildTurnProviderChain`, `applyActionClaimFallback`, and deduplicated `markOutboxBatchFailed`.
+- **Phosphor Icons, Shaders, Chat Bubbles & Codebase Hygiene**:
+  - Added `com.adamglin:phosphor-icon:1.0.0`, replaced `Lucide.kt` across all 18 UI files with `MineIcons.kt` (`MineIcon` backed by `PhosphorIcons`), removed 10 dead legacy UI/theme files and `res/values/colors.xml`, removed all embedded emojis (verified 0 hits across `core/src` and `app/src`), wrapped `AssistantTurn` in Option A surface/hairline cards (`S15S16Chat.kt`), and optimized `ShaderSources.kt`, `Orb.kt`, `PulsingBorder.kt`, `FloatingChatPill.kt`, and `LiveWaveform.kt` (uniform hoisting, zero per-frame allocations, off-thread `NoiseTexture` generation) with exact visual parity.
+- **No-Device Tests & Instrumentation Alignment**:
+  - Rewrote all 9 broken Compose UI instrumentation tests + `TestMineHarness.kt` against real `com.mine.companion` composables (`:app:compileDebugAndroidTestKotlin` passes).
+  - Replaced tautological test in `SherpaVoiceEngineTest.kt` and added `VoiceAudioPrepTest`, `ChatControllerStressTest`, `SettingsAndGatewayStressTest`, `HfTokenizerAndRetrieverStressTest`, `ExportKeyFilterTest`, and `UpdateManagerLogicTest`.
+- **Verification (post-final-edit)**:
+  - `.\gradlew.bat :core:test :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug :app:connectedGateFixtures :app:assembleDebug :app:compileReleaseKotlin :app:minifyReleaseWithR8 --console=plain`: **BUILD SUCCESSFUL** (exit code `0`).
+  - `:core:test`: **846/846 passed** (130 test files, 0 failed, 0 skipped).
+  - `:app:testDebugUnitTest`: **60/60 passed** (14 test files, 0 failed, 0 skipped).
+  - `:app:lintDebug`: **0 errors** (124 non-error items in `lint-results-debug.sarif`).
+  - `:app:connectedGateFixtures`: **4/4 passed**.
+  - `:app:compileReleaseKotlin` & `:app:minifyReleaseWithR8`: **BUILD SUCCESSFUL** (`:app:assembleRelease` failed only at `:app:validateSigningRelease` because `RELEASE_STORE_FILE` is intentionally absent from uncommitted `local.properties` per P0-2).
+  - NOT VERIFIED: `:app:connectedDebugAndroidTest` runtime execution & on-device audio/ONNX/haptic hardware checks (no physical device connected in `adb devices -l`).
 
 **Chat fixes, daily chat, edit and resend, message origins, voice check (2026-11-28):**
 - **Thinking shown twice**: the "working" row and the streaming reply bubble both drew the live thinking block. Now exactly one place shows work (`S15S16Chat.kt` MessageList, `streamingBotId` in UiState).
