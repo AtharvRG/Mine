@@ -170,7 +170,7 @@ class QuoteManager(
 
         val isFirstLive = existing == null || existing.source == QuoteSource.PRESET
 
-        if (!isFirstLive && existing != null && existing.source == QuoteSource.LIVE) {
+        if (existing != null && existing.source == QuoteSource.LIVE) {
             val currentRegens = existing.regenCount
             // Max 2 regenerations per slot
             if (currentRegens >= 2) {
@@ -186,7 +186,7 @@ class QuoteManager(
             return existing
         }
 
-        val newRegenCount = if (isFirstLive) 0 else (existing?.regenCount ?: 0) + 1
+        val newRegenCount = if (isFirstLive) 0 else existing.regenCount + 1
 
         return try {
             val prompt = "Provide a single concise grounding reflection (under 15 words) for the $slot slot. Status: ${counts.open} open, ${counts.overdue} overdue, ${counts.completedToday} completed today, at-risk: ${counts.atRisk}. Output only the quote text without quotes or preamble."

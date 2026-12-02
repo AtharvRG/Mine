@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.anchor.core.storage.Storage
+import com.anchor.core.update.ReleaseNotesParser
 import com.anchor.mine.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,7 +55,10 @@ object UpdateManager {
     private const val KEY_LAST_CHECK = "update.last_check"
     private const val KEY_SKIP = "update.skip_code"
     const val KEY_CHANGELOG_UNSEEN = "ui.changelog_unseen"
+    const val KEY_POST_UPDATE_CODE = "update.post_update_popup_code"
     private const val DAY_MS = 24L * 3600 * 1000
+
+    fun changelogKey(versionCode: Int): String = "update.changelog.$versionCode"
 
     data class Release(
         val versionCode: Int,
@@ -99,11 +103,22 @@ object UpdateManager {
         try {
             val releases = fetchReleases()
             val skip = storage.getSetting(KEY_SKIP)?.toIntOrNull() ?: 0
-            val stable = releases.filter { !it.prerelease }
-            val newest = stable.maxByOrNull { it.versionCode }
+            // Pre-releases are skipped cleanly; also enrich top/installed releases with CHANGELOG.md when body is empty.
+            val enriched = releases.mapIndexed { idx, r ->
+                if (idx < 3 && r.notes.isBlank()) {
+                    val fetched = fetchChangelogNotes(r.versionName, "v${r.versionName}") ?: ""
+                    if (fetched.isNotBlank()) r.copy(notes = fetched) else r
+                } else r
+            }
+            for (r in enriched) {
+                if (r.notes.isNotBlank()) {
+                    storage.saveSetting(changelogKey(r.versionCode), r.notes.take(6_000))
+                }
+            }
+            val newest = enriched.maxByOrNull { it.versionCode }
             val available = newest?.takeIf { it.versionCode > currentCode && it.versionCode != skip && it.apkUrl != null }
             storage.saveSetting(KEY_LAST_CHECK, now.toString())
-            _state.update { it.copy(checking = false, lastChecked = now, available = available, history = releases, error = null) }
+            _state.update { it.copy(checking = false, lastChecked = now, available = available, history = enriched, error = null) }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             _state.update {
@@ -122,9 +137,13 @@ object UpdateManager {
         _state.update { it.copy(available = null) }
     }
 
-    /** Downloads [r] to the app's cache and verifies it. Returns an error message or null. */
-    suspend fun download(context: Context, r: Release): String? = withContext(Dispatchers.IO) {
+    /** Downloads [r] to the app's cache and verifies it. Also caches release notes for the post-update popup. Returns an error message or null. */
+    suspend fun download(context: Context, r: Release, storage: Storage? = null): String? = withContext(Dispatchers.IO) {
         val url = r.apkUrl ?: return@withContext "This release has no APK attached."
+        val resolvedNotes = r.notes.ifBlank { fetchChangelogNotes(r.versionName, "v${r.versionName}").orEmpty() }
+        if (resolvedNotes.isNotBlank() && storage != null) {
+            runCatching { storage.saveSetting(changelogKey(r.versionCode), resolvedNotes.take(6_000)) }
+        }
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { if (it.name != "mine-${r.versionCode}.apk") it.delete() }
         val out = File(dir, "mine-${r.versionCode}.apk")
@@ -147,6 +166,10 @@ object UpdateManager {
                         if (total > 0) _state.update { it.copy(progress = (done.toFloat() / total).coerceIn(0f, 1f)) }
                     }
                 }
+            }
+            if (!isActive) {
+                part.delete()
+                throw kotlinx.coroutines.CancellationException()
             }
             val hex = digest.digest().joinToString("") { "%02x".format(it) }
             val expected = r.sha256?.lowercase()?.removePrefix("sha256:")
@@ -237,20 +260,75 @@ object UpdateManager {
 
     private class HttpCodeException(val code: Int) : Exception("HTTP $code")
 
+    /**
+     * Returns the changelog for [versionCode] / [versionName]: reads cache first, then checks
+     * GitHub releases or `CHANGELOG.md` from the repository if online.
+     */
+    suspend fun resolveChangelogForVersion(
+        storage: Storage,
+        versionCode: Int = currentCode,
+        versionName: String = currentName,
+    ): String? = withContext(Dispatchers.IO) {
+        val cached = storage.getSetting(changelogKey(versionCode))?.trim()?.takeIf { it.isNotEmpty() }
+        if (cached != null) return@withContext cached
+        val fromHistory = _state.value.history.firstOrNull { it.versionCode == versionCode }?.notes?.takeIf { it.isNotBlank() }
+        if (fromHistory != null) {
+            storage.saveSetting(changelogKey(versionCode), fromHistory.take(6_000))
+            return@withContext fromHistory
+        }
+        val remote = runCatching {
+            fetchChangelogNotes(versionName, "v$versionName")
+                ?: fetchReleases().firstOrNull { it.versionCode == versionCode }?.notes?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+        if (!remote.isNullOrBlank()) {
+            storage.saveSetting(changelogKey(versionCode), remote.take(6_000))
+        }
+        remote
+    }
+
+    private fun fetchChangelogNotes(versionName: String, tag: String): String? {
+        val candidates = listOf(
+            "https://raw.githubusercontent.com/$REPO/$tag/CHANGELOG.md",
+            "https://raw.githubusercontent.com/$REPO/main/CHANGELOG.md",
+        )
+        for (url in candidates) {
+            val md = runCatching { get(url) }.getOrNull() ?: continue
+            val section = ReleaseNotesParser.extractVersionSection(md, versionName)
+            if (!section.isNullOrBlank()) return section
+        }
+        return null
+    }
+
+    internal fun resolveHttpsRedirect(baseUrl: String, location: String): String {
+        val resolved = URL(URL(baseUrl), location)
+        if (!resolved.protocol.equals("https", ignoreCase = true)) {
+            throw SecurityException("Only HTTPS update URLs are allowed")
+        }
+        return resolved.toString()
+    }
+
     private fun open(url: String): HttpURLConnection {
         var current = url
         repeat(5) {
-            val c = (URL(current).openConnection() as HttpURLConnection).apply {
+            val parsed = URL(current)
+            if (!parsed.protocol.equals("https", ignoreCase = true)) {
+                throw SecurityException("Only HTTPS update URLs are allowed")
+            }
+            val c = (parsed.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream")
+                setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream, text/plain")
                 setRequestProperty("User-Agent", "Mine/${BuildConfig.VERSION_NAME} (Android)")
             }
             val code = c.responseCode
             if (code in 300..399) {
-                current = c.getHeaderField("Location") ?: throw HttpCodeException(code)
+                val loc = c.getHeaderField("Location") ?: run {
+                    c.disconnect()
+                    throw HttpCodeException(code)
+                }
                 c.disconnect()
+                current = resolveHttpsRedirect(current, loc)
                 return@repeat
             }
             if (code !in 200..299) { c.disconnect(); throw HttpCodeException(code) }
@@ -261,27 +339,41 @@ object UpdateManager {
 
     private fun get(url: String): String = open(url).let { c -> try { c.inputStream.bufferedReader().readText() } finally { c.disconnect() } }
 
-    private fun fetchReleases(): List<Release> {
-        val arr = json.parseToJsonElement(get(API)) as? JsonArray ?: return emptyList()
+    private val PRERELEASE_TAG_REGEX = Regex("""(?i)-(?:alpha|beta|rc|pre|dev|nightly)(?:[.\-\d]*)?$""")
+
+    private fun fetchReleases(): List<Release> = parseReleasesJson(get(API))
+
+    internal fun parseReleasesJson(
+        rawJson: String,
+        fetchMeta: (String) -> JsonObject? = { u -> runCatching { json.parseToJsonElement(get(u)).jsonObject }.getOrNull() },
+    ): List<Release> {
+        val arr = json.parseToJsonElement(rawJson) as? JsonArray ?: return emptyList()
         return arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             if (o["draft"]?.jsonPrimitive?.contentOrNull == "true") return@mapNotNull null
+            if (o["prerelease"]?.jsonPrimitive?.contentOrNull == "true") return@mapNotNull null
             val tag = o["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            if (PRERELEASE_TAG_REGEX.containsMatchIn(tag.trim())) return@mapNotNull null
             val assets = o["assets"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
             val apk = assets.firstOrNull { it.str("name")?.endsWith(".apk", ignoreCase = true) == true }
-            val meta = assets.firstOrNull { it.str("name").equals("latest.json", ignoreCase = true) }
-                ?.str("browser_download_url")?.let { u -> runCatching { json.parseToJsonElement(get(u)).jsonObject }.getOrNull() }
-            val code = meta?.get("versionCode")?.jsonPrimitive?.intOrNull ?: codeFromTag(tag) ?: return@mapNotNull null
+            val parsedCode = codeFromTag(tag)
+            val bodyNotes = o.str("body").orEmpty().trim()
+            val needsMeta = parsedCode == null || bodyNotes.isBlank()
+            val meta = if (needsMeta) {
+                assets.firstOrNull { it.str("name").equals("latest.json", ignoreCase = true) }
+                    ?.str("browser_download_url")?.let(fetchMeta)
+            } else null
+            val code = meta?.get("versionCode")?.jsonPrimitive?.intOrNull ?: parsedCode ?: return@mapNotNull null
             Release(
                 versionCode = code,
                 versionName = meta?.str("versionName") ?: tag.removePrefix("v"),
-                notes = (meta?.str("notes")?.takeIf { it.isNotBlank() } ?: o.str("body")).orEmpty().trim(),
+                notes = (meta?.str("notes")?.takeIf { it.isNotBlank() } ?: bodyNotes),
                 apkUrl = apk?.str("browser_download_url"),
                 apkBytes = apk?.get("size")?.jsonPrimitive?.longOrNull ?: 0L,
                 sha256 = meta?.str("sha256") ?: apk?.str("digest"),
                 publishedAt = o.str("published_at"),
                 htmlUrl = o.str("html_url") ?: "https://github.com/$REPO/releases",
-                prerelease = o["prerelease"]?.jsonPrimitive?.contentOrNull == "true",
+                prerelease = false,
             )
         }.sortedByDescending { it.versionCode }
     }

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Mine contributors
 // Part of Mine. See LICENSE in the repository root.
 
-package com.anchor.core.ui
+package com.anchor.core.update
 
 import com.anchor.core.SharedFakeStorage
 import com.anchor.core.alarms.AlarmScheduler
@@ -18,47 +18,55 @@ import com.anchor.core.provider.Target
 import com.anchor.core.resolver.Resolver
 import com.anchor.core.time.DateResolver
 import com.anchor.core.time.FakeClock
+import com.anchor.core.ui.ChatController
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.TimeZone
 
-class WhatsNewCardTest {
+class ReleaseNotesParserTest {
 
     @Test
-    fun testShouldShowWhatsNew_WhenNullOrOlderVersion() {
-        assertTrue(WhatsNewCatalog.shouldShowWhatsNew(null))
-        assertTrue(WhatsNewCatalog.shouldShowWhatsNew("1.0.0"))
-        assertFalse(WhatsNewCatalog.shouldShowWhatsNew("1.1.0"))
+    fun extractVersionSection_parsesBracketAndVPrefixedSectionsCleanly() {
+        val md = """
+            # Changelog
+
+            ## [1.2.0] - 2026-12-02
+            - Faster ONNX inference with XNNPACK
+            - Post-update changelog modal
+
+            ### Details
+            Subheading stays inside section.
+
+            ## v1.1.0
+            - Old feature line
+        """.trimIndent()
+
+        val v12 = ReleaseNotesParser.extractVersionSection(md, "1.2.0")
+        assertTrue(v12!!.contains("Faster ONNX inference"))
+        assertTrue(v12.contains("Subheading stays inside section"))
+        assertTrue(!v12.contains("Old feature line"))
+
+        val v11 = ReleaseNotesParser.extractVersionSection(md, "v1.1")
+        assertEquals("- Old feature line", v11)
+        assertNull(ReleaseNotesParser.extractVersionSection(md, "9.9.9"))
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun testBuildWhatsNewCard_ContainsAllV11Features() {
-        val card = WhatsNewCatalog.buildWhatsNewCard()
-        assertTrue(card.contains("v1.1"))
-        assertTrue(card.contains("Offline Quick Add"))
-        assertTrue(card.contains("Habits & Streaks"))
-        assertTrue(card.contains("Hybrid Vector Search"))
-        assertTrue(card.contains("Direct-Boot"))
-        assertTrue(card.contains("Readable Markdown Export"))
-    }
-
-    @Test
-    fun testControllerInit_ShowsWhatsNewCard_WhenUpgradingToV11() = runTest {
+    fun chatControllerInit_neverWritesChangelogMessagesOrPrefFlags() = runTest {
         val clock = FakeClock(1000L)
         val storage = SharedFakeStorage(clock).apply {
             settings["onboarding.done"] = "true"
             settings["key"] = "test-key"
-            // Previous version notification was 1.0.0
-            settings[WhatsNewCatalog.SETTING_VERSION_NOTIFIED] = "1.0.0"
         }
         val dateResolver = DateResolver(clock = clock, is24HourFormat = { false }, timeZone = TimeZone.getTimeZone("UTC"))
         val checkinBuilder = CheckinBuilder(storage, clock, dateResolver)
@@ -75,7 +83,7 @@ class WhatsNewCardTest {
         }
         val dispatcher = UnconfinedTestDispatcher()
 
-        val controller = ChatController(
+        ChatController(
             storage = storage,
             orchestrator = orchestrator,
             contextBuilder = contextBuilder,
@@ -84,16 +92,11 @@ class WhatsNewCardTest {
             coroutineScope = CoroutineScope(dispatcher),
             defaultDispatcher = dispatcher,
             clock = clock,
-            dateResolver = dateResolver
+            dateResolver = dateResolver,
         )
 
-        // Phase 3: what's new never goes into the chat; Settings shows a changelog dot instead.
         val messages = storage.getRecentMessages(20)
-        val whatsNewMsg = messages.find { it.content?.contains("Welcome to Mine v1.1") == true }
-        assertEquals("What's new must not be posted into the chat", null, whatsNewMsg)
-        assertEquals("1", storage.getSetting("ui.changelog_unseen"))
-
-        // Version notified setting must be updated to 1.1.0
-        assertEquals("1.1.0", storage.getSetting(WhatsNewCatalog.SETTING_VERSION_NOTIFIED))
+        assertTrue("Chat history must remain completely empty of changelogs", messages.isEmpty())
+        assertNull("ChatController must not manage changelog unseen flags", storage.getSetting("ui.changelog_unseen"))
     }
 }

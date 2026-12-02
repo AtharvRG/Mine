@@ -58,7 +58,8 @@ object WifiReader {
     suspend fun read(context: Context, timeoutMs: Long = 1_500L): Reading {
         val app = context.applicationContext
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return Reading.NotOnWifi
-        val onWifi = cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+        val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val onWifi = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         if (!onWifi) return Reading.NotOnWifi
         if (!hasPermission(app)) return Reading.NoPermission
         if (!locationOn(app)) return Reading.LocationOff

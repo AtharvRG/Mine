@@ -131,9 +131,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (action is UiAction.SetCurrentWifiAsHome) {
-            val app = getApplication<Application>() as? MineApp
+            val csm = (getApplication<Application>() as? MineApp)?.contextSensingManager
             viewModelScope.launch {
-                val problem = app?.contextSensingManager?.addCurrentWifi("home", "Home") ?: "Place sensing isn't ready yet"
+                val problem = if (csm == null) "Place sensing isn't ready yet" else csm.addCurrentWifi("home", "Home")
                 controller?.addTransientReceipt(com.anchor.core.ui.ReceiptState(java.util.UUID.randomUUID().toString(),
                     problem ?: "This Wi-Fi is now Home", null, isError = problem != null, timestamp = System.currentTimeMillis()))
             }

@@ -116,7 +116,7 @@ object ChatResilience {
         SmallTalkKind.BYE to Regex("(?i)^(?:bye|goodbye|see\\s*(?:you|ya)|cya|ttyl|talk\\s*later|later|alvida|chalo bye)\\b.*"),
         SmallTalkKind.WHO_ARE_YOU to Regex("(?i)^(?:who\\s*are\\s*you|what\\s*are\\s*you|what\\s*can\\s*you\\s*do|tum\\s*kaun\\s*ho)\\b.*"),
         SmallTalkKind.GREETING to Regex("(?i)^(?:hi+|hey+|hello+|hii+|heya|hola|namaste|namaskar|yo|sup|good\\s*(?:afternoon|evening))\\b.*"),
-        SmallTalkKind.LAUGH to Regex("(?i)^(?:lol+|lmao+|haha+|hehe+|rofl|\uD83D\uDE02|\uD83E\uDD23)+.*"),
+        SmallTalkKind.LAUGH to Regex("(?i)^(?:lol+|lmao+|haha+|hehe+|rofl)+.*"),
         SmallTalkKind.ACK to Regex("(?i)^(?:ok(?:ay)?|k+|cool|nice|great|alright|got it|sure|fine|theek\\s*hai|accha|achha|hmm+)\\b.*"),
     )
 

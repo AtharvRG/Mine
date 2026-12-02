@@ -16,6 +16,8 @@ import com.anchor.core.time.DateResolver
 import com.anchor.core.time.DayRollover
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.UUID
@@ -976,50 +978,15 @@ class Gateway(
                     ToolResult.Committed("CANCEL", newNode.id, "Applied CANCEL: ${newNode.title}", uId)
                 }
                 IntentType.COMPLETE -> {
-                    val isRecurring = node.type == "habit" || node.recurrenceRule != null || oldRem?.rrule != null
-                    if (isRecurring) {
-                        val rule = node.recurrenceRule ?: oldRem?.rrule ?: "FREQ=DAILY"
-                        val streak = com.anchor.core.recurrence.RecurrenceEngine.evaluateHabitCompletion(
-                            rrule = rule,
-                            lastCompletedAt = node.lastCompletedAt,
-                            currentStreak = node.streakCurrent,
-                            bestStreak = node.streakBest,
-                            now = now
-                        )
-                        val baseTime = node.dueAt ?: oldRem?.fireAtMillis ?: now
-                        val nextDue = com.anchor.core.recurrence.RecurrenceEngine.nextOccurrence(rule, baseTime, now)
-                        val newNode = node.copy(
-                            status = "active",
-                            dueAt = nextDue,
-                            recurrenceRule = rule,
-                            streakCurrent = streak.currentStreak,
-                            streakBest = streak.bestStreak,
-                            lastCompletedAt = now,
-                            updatedAt = now,
-                            closedAt = null
-                        )
-                        val remId = oldRem?.id ?: "r_${node.id}"
-                        val existingTier = oldRem?.tier ?: AlarmTier.ALARM
-                        val nextRem = (oldRem ?: Reminder(remId, node.title, nextDue, node.id, tier = existingTier, rrule = rule)).copy(
-                            fireAtMillis = nextDue,
-                            rrule = rule,
-                            iteration = (oldRem?.iteration ?: 0) + 1
-                        )
-                        val beforeJson = json.encodeToString(NodeStateSnapshot(node, oldRem))
-                        val afterJson = json.encodeToString(NodeStateSnapshot(newNode, nextRem))
-                        val uId = "u_${UUID.randomUUID()}"
-                        val event = RawEvent(uId, "COMPLETE", "node", newNode.id, beforeJson = beforeJson, afterJson = afterJson, tsUtc = now)
-                        storage.updateNodeAndCommit(newNode, event, deleteReminderId = null, upsertReminder = nextRem, consumeProposalId = proposal.id)
-                        ToolResult.Committed("COMPLETE", newNode.id, "Completed: ${newNode.title} (${newNode.streakCurrent}-day streak)", uId)
-                    } else {
-                        val newNode = node.copy(status = "done", closedAt = now, updatedAt = now)
-                        val beforeJson = json.encodeToString(NodeStateSnapshot(node, oldRem))
-                        val afterJson = json.encodeToString(NodeStateSnapshot(newNode, null))
-                        val uId = "u_${UUID.randomUUID()}"
-                        val event = RawEvent(uId, "COMPLETE", "node", newNode.id, beforeJson = beforeJson, afterJson = afterJson, tsUtc = now)
-                        storage.updateNodeAndCommit(newNode, event, deleteReminderId = oldRem?.id, upsertReminder = null, consumeProposalId = proposal.id)
-                        ToolResult.Committed("COMPLETE", newNode.id, "Applied COMPLETE: ${newNode.title}", uId)
-                    }
+                    val transition = planCompletion(node, oldRem, now, completeVerb = "Applied COMPLETE")
+                    val beforeJson = json.encodeToString(NodeStateSnapshot(node, oldRem))
+                    val afterJson = json.encodeToString(NodeStateSnapshot(transition.newNode, transition.upsertReminder))
+                    val uId = "u_${UUID.randomUUID()}"
+                    val event = RawEvent(uId, "COMPLETE", "node", transition.newNode.id, beforeJson = beforeJson, afterJson = afterJson, tsUtc = now)
+                    storage.updateNodeAndCommit(transition.newNode, event, deleteReminderId = transition.deleteReminderId, upsertReminder = transition.upsertReminder, consumeProposalId = proposal.id)
+                    if (transition.deleteReminderId != null) alarmScheduler?.cancel(transition.deleteReminderId)
+                    if (transition.upsertReminder != null) alarmScheduler?.schedule(transition.upsertReminder)
+                    ToolResult.Committed("COMPLETE", transition.newNode.id, transition.message, uId)
                 }
                 IntentType.RESCHEDULE -> {
                     val payload = proposal.payload?.let {
@@ -1327,14 +1294,18 @@ class Gateway(
 
         if (effectiveFallback != null && contextTrigger == "ON_LEAVE_HOME") {
             val wakeupId = "aw_errand_$nId"
-            val wakeup = AgentWakeup(
-                id = wakeupId,
-                fireAt = effectiveFallback,
-                reason = "Reminder: You haven't stepped out today, don't forget '$title'",
-                payloadJson = """{"node_id":"$nId","message_if_not_done":"You haven't stepped out today—don't forget: $title"}""",
-                state = "pending",
-                createdAt = now
-            )
+                val leaveHomePayload = buildJsonObject {
+                    put("node_id", nId)
+                    put("message_if_not_done", "You haven't stepped out today\u2014don't forget: $title")
+                }.toString()
+                val wakeup = AgentWakeup(
+                    id = wakeupId,
+                    fireAt = effectiveFallback,
+                    reason = "Reminder: You haven't stepped out today, don't forget '$title'",
+                    payloadJson = leaveHomePayload,
+                    state = "pending",
+                    createdAt = now
+                )
             storage.saveAgentWakeup(wakeup)
             alarmScheduler?.scheduleAgentWakeup(wakeupId, effectiveFallback)
         }
@@ -1803,42 +1774,15 @@ class Gateway(
                 val remId = oldRem?.id ?: "rem_${UUID.randomUUID()}"
                 val existingTier = oldRem?.tier ?: AlarmTier.ALARM
 
-                val isRecurringHabit = intent == IntentType.COMPLETE && (oldNode.type == "habit" || oldNode.recurrenceRule != null || oldRem?.rrule != null)
+                val completion = if (intent == IntentType.COMPLETE) planCompletion(oldNode, oldRem, now, "Applied COMPLETE") else null
+                val isRecurringHabit = completion?.isRecurring == true
 
                 val (newNode, newRem, deleteReminderId) = when {
                     intent == IntentType.CANCEL -> {
                         Triple(oldNode.copy(status = "cancelled", closedAt = now, updatedAt = now), null, oldRem?.id)
                     }
-                    isRecurringHabit -> {
-                        val rule = oldNode.recurrenceRule ?: oldRem?.rrule ?: "FREQ=DAILY"
-                        val streak = com.anchor.core.recurrence.RecurrenceEngine.evaluateHabitCompletion(
-                            rrule = rule,
-                            lastCompletedAt = oldNode.lastCompletedAt,
-                            currentStreak = oldNode.streakCurrent,
-                            bestStreak = oldNode.streakBest,
-                            now = now
-                        )
-                        val baseTime = oldNode.dueAt ?: oldRem?.fireAtMillis ?: now
-                        val nextDue = com.anchor.core.recurrence.RecurrenceEngine.nextOccurrence(rule, baseTime, now)
-                        val nodeRes = oldNode.copy(
-                            status = "active",
-                            dueAt = nextDue,
-                            recurrenceRule = rule,
-                            streakCurrent = streak.currentStreak,
-                            streakBest = streak.bestStreak,
-                            lastCompletedAt = now,
-                            updatedAt = now,
-                            closedAt = null
-                        )
-                        val nextRem = (oldRem ?: Reminder(remId, oldNode.title, nextDue, oldNode.id, tier = existingTier, rrule = rule)).copy(
-                            fireAtMillis = nextDue,
-                            rrule = rule,
-                            iteration = (oldRem?.iteration ?: 0) + 1
-                        )
-                        Triple(nodeRes, nextRem, null)
-                    }
-                    intent == IntentType.COMPLETE -> {
-                        Triple(oldNode.copy(status = "done", closedAt = now, updatedAt = now), null, oldRem?.id)
+                    completion != null -> {
+                        Triple(completion.newNode, completion.upsertReminder, completion.deleteReminderId)
                     }
                     intent == IntentType.RESCHEDULE -> {
                         val destTime = destinationTimeMillis ?: return ToolResult.Error("To when?")
@@ -2206,40 +2150,20 @@ class Gateway(
         val oldRem = storage.getReminderByNodeId(resolvedId) ?: storage.getPendingReminders().find { it.nodeId == resolvedId || it.id == "r_$resolvedId" }
         val beforeJson = json.encodeToString(NodeStateSnapshot(node, oldRem))
 
-        val isRecurringHabit = newStatus == "done" && (node.type == "habit" || node.recurrenceRule != null || oldRem?.rrule != null)
-        if (isRecurringHabit) {
-            val rule = node.recurrenceRule ?: oldRem?.rrule ?: "FREQ=DAILY"
-            val streak = com.anchor.core.recurrence.RecurrenceEngine.evaluateHabitCompletion(
-                rrule = rule,
-                lastCompletedAt = node.lastCompletedAt,
-                currentStreak = node.streakCurrent,
-                bestStreak = node.streakBest,
-                now = now
-            )
-            val baseTime = node.dueAt ?: oldRem?.fireAtMillis ?: now
-            val nextDue = com.anchor.core.recurrence.RecurrenceEngine.nextOccurrence(rule, baseTime, now)
-            val newNode = node.copy(
-                status = "active",
-                dueAt = nextDue,
-                recurrenceRule = rule,
-                streakCurrent = streak.currentStreak,
-                streakBest = streak.bestStreak,
-                lastCompletedAt = now,
-                updatedAt = now,
-                closedAt = null
-            )
-            val remId = oldRem?.id ?: "r_${newNode.id}"
-            val existingTier = oldRem?.tier ?: AlarmTier.ALARM
-            val nextRem = (oldRem ?: Reminder(remId, node.title, nextDue, newNode.id, tier = existingTier, rrule = rule)).copy(
-                fireAtMillis = nextDue,
-                rrule = rule,
-                iteration = (oldRem?.iteration ?: 0) + 1
-            )
-            val afterJson = json.encodeToString(NodeStateSnapshot(newNode, nextRem))
+        if (newStatus == "done") {
+            val transition = planCompletion(node, oldRem, now, completeVerb = "Completed")
+            val afterJson = json.encodeToString(NodeStateSnapshot(transition.newNode, transition.upsertReminder))
             val uId = "u_${UUID.randomUUID()}"
-            val event = RawEvent(uId, "UPDATE_STATUS", "node", newNode.id, beforeJson = beforeJson, afterJson = afterJson, tsUtc = now)
-            storage.updateNodeAndCommit(newNode, event, deleteReminderId = null, upsertReminder = nextRem)
-            return ToolResult.Committed("UPDATE_STATUS", newNode.id, "Completed: ${newNode.title} (${newNode.streakCurrent}-day streak)", uId)
+            val event = RawEvent(uId, "UPDATE_STATUS", "node", transition.newNode.id, beforeJson = beforeJson, afterJson = afterJson, tsUtc = now)
+            storage.updateNodeAndCommit(transition.newNode, event, deleteReminderId = transition.deleteReminderId, upsertReminder = transition.upsertReminder)
+            if (transition.deleteReminderId != null) {
+                alarmScheduler?.cancel(transition.deleteReminderId)
+                storage.deleteRegisteredAlarm(transition.deleteReminderId)
+            }
+            if (transition.upsertReminder != null) {
+                alarmScheduler?.schedule(transition.upsertReminder)
+            }
+            return ToolResult.Committed("UPDATE_STATUS", transition.newNode.id, transition.message, uId)
         }
 
         val closedAt = if (newStatus == "done" || newStatus == "archived" || newStatus == "cancelled") now else null
@@ -2403,6 +2327,69 @@ class Gateway(
                 return Math.abs(existingDueAt - newDueAt) <= DEDUPE_TIME_WINDOW_MS
             }
             return true
+        }
+
+        /** Shared state transition for completing a task or advancing a recurring habit cleanly. */
+        data class CompletionTransition(
+            val isRecurring: Boolean,
+            val newNode: Node,
+            val upsertReminder: Reminder?,
+            val deleteReminderId: String?,
+            val message: String,
+        )
+
+        fun planCompletion(
+            node: Node,
+            existingReminder: Reminder?,
+            now: Long,
+            completeVerb: String = "Completed",
+        ): CompletionTransition {
+            val isRecurring = node.type == "habit" || node.recurrenceRule != null || existingReminder?.rrule != null
+            if (!isRecurring) {
+                val closed = node.copy(status = "done", closedAt = now, updatedAt = now)
+                return CompletionTransition(
+                    isRecurring = false,
+                    newNode = closed,
+                    upsertReminder = null,
+                    deleteReminderId = existingReminder?.id,
+                    message = "$completeVerb: ${node.title}",
+                )
+            }
+            val rule = node.recurrenceRule ?: existingReminder?.rrule ?: "FREQ=DAILY"
+            val streak = com.anchor.core.recurrence.RecurrenceEngine.evaluateHabitCompletion(
+                rrule = rule,
+                lastCompletedAt = node.lastCompletedAt,
+                currentStreak = node.streakCurrent,
+                bestStreak = node.streakBest,
+                now = now,
+            )
+            val baseTime = node.dueAt ?: existingReminder?.fireAtMillis ?: now
+            val nextDue = com.anchor.core.recurrence.RecurrenceEngine.nextOccurrence(rule, baseTime, now)
+            val nextNode = node.copy(
+                status = "active",
+                dueAt = nextDue,
+                recurrenceRule = rule,
+                streakCurrent = streak.currentStreak,
+                streakBest = streak.bestStreak,
+                lastCompletedAt = now,
+                updatedAt = now,
+                closedAt = null,
+            )
+            val remId = existingReminder?.id ?: "r_${nextNode.id}"
+            val tier = existingReminder?.tier ?: AlarmTier.ALARM
+            val nextRem = (existingReminder ?: Reminder(remId, node.title, nextDue, nextNode.id, tier = tier, rrule = rule)).copy(
+                text = node.title,
+                fireAtMillis = nextDue,
+                rrule = rule,
+                iteration = (existingReminder?.iteration ?: 0) + 1,
+            )
+            return CompletionTransition(
+                isRecurring = true,
+                newNode = nextNode,
+                upsertReminder = nextRem,
+                deleteReminderId = null,
+                message = "Completed: ${nextNode.title} (${nextNode.streakCurrent}-day streak)",
+            )
         }
     }
 }

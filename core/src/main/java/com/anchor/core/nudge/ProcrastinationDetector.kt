@@ -40,8 +40,8 @@ class ProcrastinationDetector(
         val breakExpired = breakUntilMs != null && breakUntilMs < now && (now - breakUntilMs) <= 2 * 3600_000L
         val hasOpenTaskToday = activeNodes.any { it.status == "active" && it.dueAt != null && it.dueAt <= now + 24 * 3600_000L }
 
-        val breakNotice = if (breakExpired && hasOpenTaskToday && mode == "firm") {
-            val breakTimeStr = dateResolver.formatTimeOnly(breakUntilMs!!)
+        val breakNotice = if (breakUntilMs != null && breakExpired && hasOpenTaskToday && mode == "firm") {
+            val breakTimeStr = dateResolver.formatTimeOnly(breakUntilMs)
             "The user's scheduled break ended $breakTimeStr. A task due today is still open. Save any off-topic idea or question from the user to a Topic Note Card via `upsert_topic_note` so it isn't lost, then firmly redirect them to complete 5-25 minutes on the slipped task first."
         } else null
 

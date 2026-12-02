@@ -20,13 +20,7 @@ object AppMigrations {
     private const val KEY = "app.version_code"
     private const val TAG = "AppMigrations"
 
-    private val steps: List<Pair<Int, suspend (Storage) -> Unit>> = listOf(
-        // 1.1.0: what's new moved from the chat into Settings → Updates; flag it once.
-        10_100 to { s -> s.saveSetting(UpdateManager.KEY_CHANGELOG_UNSEEN, "1") },
-        // 1.1.0: notification reading in "without listening" mode reads chosen apps only;
-        // existing users keep their old behaviour (independent stays off) — nothing to rewrite.
-        // 1.1.0: change cards are undoable forever; nothing stored needs changing.
-    )
+    private val steps: List<Pair<Int, suspend (Storage) -> Unit>> = emptyList()
 
     /** Returns true when this start is the first of a newer version. */
     suspend fun run(storage: Storage): Boolean {
@@ -60,6 +54,8 @@ object AppMigrations {
         }
         storage.saveSetting(KEY, current.toString())
         storage.saveSetting("app.updated_from", last.toString())
+        storage.saveSetting(UpdateManager.KEY_CHANGELOG_UNSEEN, "1")
+        storage.saveSetting(UpdateManager.KEY_POST_UPDATE_CODE, current.toString())
         return true
     }
 }

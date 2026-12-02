@@ -46,15 +46,15 @@ class ProviderOrchestrator(
                         if (event is StreamEvent.TextDelta) emittedText = true
                     }
                 } else {
-                    // Rewrite prompt model if target has a specific model configured (Patch J / P1-05)
+                    // Parse prompt JSON at most once per target attempt to read or rewrite the model field.
+                    val parsedPrompt = if (target.model != null || job == "chat") {
+                        runCatching { jsonParser.parseToJsonElement(prompt).jsonObject }.getOrNull()
+                    } else null
                     val modelPrompt = target.model?.let { m ->
-                        runCatching {
-                            val root = jsonParser.parseToJsonElement(prompt).jsonObject
-                            JsonObject(root + ("model" to JsonPrimitive(m))).toString()
-                        }.getOrDefault(prompt)
+                        parsedPrompt?.let { JsonObject(it + ("model" to JsonPrimitive(m))).toString() }
                     } ?: prompt
                     // Phase 8: Nemotron reasoning on/off for chat turns, when the user chose one for this model.
-                    val modelId = target.model ?: runCatching { (jsonParser.parseToJsonElement(prompt).jsonObject["model"] as? JsonPrimitive)?.content }.getOrNull()
+                    val modelId = target.model ?: (parsedPrompt?.get("model") as? JsonPrimitive)?.content
                     val mode = if (job == "chat") reasoningModes[modelId?.trim()?.lowercase()] ?: ReasoningControl.Mode.DEFAULT else ReasoningControl.Mode.DEFAULT
                     val effectivePrompt = ReasoningControl.apply(modelPrompt, modelId, mode)
 

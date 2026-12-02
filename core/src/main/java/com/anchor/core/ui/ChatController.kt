@@ -36,8 +36,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import com.anchor.core.provider.KeyPool
 import java.util.UUID
 
@@ -406,15 +408,6 @@ class ChatController(
     _state.update { it.copy(chatItems = ChatTimelineBuilder.build(it.chatMessages, it.receipts, it.openProposals)) }
     loadCompanionExtras()
     _state.update { it.copy(initialLoadComplete = true) }
-
-        val onboardingDone = storage.getSetting(ONBOARDING_DONE_KEY) == "1" || storage.getSetting("onboarding.done") == "true"
-        val lastNotified = storage.getSetting(WhatsNewCatalog.SETTING_VERSION_NOTIFIED)
-        if (onboardingDone && WhatsNewCatalog.shouldShowWhatsNew(lastNotified)) {
-            // What's new lives in Settings → About → Changelog (with a dot until it's opened),
-            // never as a message in the chat: chat is for the user's own conversation.
-            storage.saveSetting(WhatsNewCatalog.SETTING_VERSION_NOTIFIED, WhatsNewCatalog.CURRENT_VERSION)
-            storage.saveSetting("ui.changelog_unseen", "1")
-        }
     }
 
     fun onAction(action: UiAction) {
@@ -2338,69 +2331,14 @@ class ChatController(
 
             val cleanText = text.trim()
             if (storage.getOpenProposals().isEmpty() && TALK_LATER_REGEX.matches(cleanText)) {
-                if (existingUserMsgId == null && !queuedBatch) {
-                    storage.insertRawMessage(userMsgId, "user", text)
-                }
-                val recent6 = storage.getRecentMessages(6)
-                val previousTurns = recent6.filter { it.id != userMsgId && !it.content.isNullOrBlank() }
-                val lastTopic = previousTurns.lastOrNull()?.content?.take(100)?.replace("\n", " ")?.trim()
-
-                val wakeupTime = clock.now() + 2 * 3600_000L
-                val wakeupId = "aw_defer_${UUID.randomUUID().toString().take(6)}"
-                val checkinReason = if (!lastTopic.isNullOrBlank()) {
-                    "Earlier we were talking about: \"$lastTopic\" — you were busy then. Ready to pick that back up?"
-                } else {
-                    "Checking back in—are you free to chat now?"
-                }
-                val encodedTopic = kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer(), lastTopic ?: "")
-                val wakeup = com.anchor.core.models.AgentWakeup(
-                    id = wakeupId,
-                    fireAt = wakeupTime,
-                    reason = checkinReason,
-                    payloadJson = """{"type":"DEFERRED_CHECKIN","topic":$encodedTopic}""",
-                    state = "pending",
-                    createdAt = clock.now()
-                )
-                storage.saveAgentWakeup(wakeup)
-                alarmScheduler.scheduleAgentWakeup(wakeupId, wakeupTime)
-
-                val replyText = "Understood! I'll check back in with you in a couple of hours."
-                val botMsgId = "m_${UUID.randomUUID()}"
-                storage.insertRawMessage(botMsgId, "assistant", replyText)
-                _state.update { it.copy(isChatLoading = false) }
-                refreshUI()
-                onBackgroundReplyCompleted?.invoke(replyText)
+                handleTalkLaterTurn(userMsgId, text, existingUserMsgId, queuedBatch)
                 return
             }
 
             val breakMatch = BREAK_REGEX.find(cleanText)
             if (breakMatch != null) {
-                if (existingUserMsgId == null && !queuedBatch) {
-                    storage.insertRawMessage(userMsgId, "user", text)
-                }
                 val mins = breakMatch.groupValues[1].toLongOrNull() ?: 15L
-                val untilMs = clock.now() + mins * 60_000L
-                storage.saveSetting("break.until_ms", untilMs.toString())
-
-                val wakeupId = "aw_break_${UUID.randomUUID().toString().take(6)}"
-                val reason = "Your $mins-minute break is up! Ready to jump back in?"
-                val wakeup = com.anchor.core.models.AgentWakeup(
-                    id = wakeupId,
-                    fireAt = untilMs,
-                    reason = reason,
-                    payloadJson = """{"type":"BREAK_TIMER","mins":$mins}""",
-                    state = "pending",
-                    createdAt = clock.now()
-                )
-                storage.saveAgentWakeup(wakeup)
-                alarmScheduler.scheduleAgentWakeup(wakeupId, untilMs)
-
-                val replyText = "Enjoy your $mins-minute break! I'll ping you when it's time to dive back in."
-                val botMsgId = "m_${UUID.randomUUID()}"
-                storage.insertRawMessage(botMsgId, "assistant", replyText)
-                _state.update { it.copy(isChatLoading = false) }
-                refreshUI()
-                onBackgroundReplyCompleted?.invoke(replyText)
+                handleBreakTurn(userMsgId, text, mins, existingUserMsgId, queuedBatch)
                 return
             }
 
@@ -2465,24 +2403,7 @@ class ChatController(
                 while (!turnComplete && loops < 4) {
                     loops++
                     val payload = buildJsonPayload(pack)
-                    val rpm = storage.getSetting("provider.rpm_default")?.toIntOrNull() ?: 20
-                    val chain = mutableListOf<Target>()
-                    if (networkAvailable() && _state.value.providerKey.isNotBlank()) {
-                        // One key, or a pool of up to ten rotated by load (KeyPool): each key is its
-                        // own target, so a 429 on one moves the turn straight to the next.
-                        chain.addAll(providerTargets(rpm, limiterPrefix = ""))
-                    }
-                    val fallbackEndpoint = storage.getSetting("provider.fallback.endpoint") ?: storage.getSetting("ep.fallback") ?: storage.getSetting("ep_fallback")
-                    val fallbackKey = storage.getSetting("provider.fallback.key") ?: storage.getSetting("key.fallback") ?: storage.getSetting("key_fallback")
-                    val fallbackRpm = storage.getSetting("provider.fallback.rpm")?.toIntOrNull() ?: rpm
-                    val fallbackModel = storage.getSetting("provider.fallback.model") ?: storage.getSetting("model.fallback") ?: storage.getSetting("model_fallback")
-                    if (networkAvailable() && !fallbackEndpoint.isNullOrBlank() && !fallbackKey.isNullOrBlank()) {
-                        chain.add(Target(fallbackEndpoint, fallbackKey, fallbackRpm, model = fallbackModel))
-                    }
-                    val onDeviceEnabled = storage.getSetting("provider.ondevice.enabled") == "1" || storage.getSetting("flag.ondevice_llm") == "1"
-                    if (onDeviceEnabled || chain.isEmpty()) {
-                        chain.add(Target("local://ondevice", "local", 120))
-                    }
+                    val chain = buildTurnProviderChain()
 
                     val botId = "a_${UUID.randomUUID()}"
                     currentBotId = botId
@@ -2798,64 +2719,7 @@ class ChatController(
                         val coverUp = if (claimsAction && !queuedBatch) ruleBasedQuickAdd.parse(text) else null
 
                         if (claimsAction && coverUp != null) {
-                            // Cover up: rule-based parser creates and schedules the task cleanly (Blueprint 41 / Mandate M1)
-                            val nodeId = "n_${UUID.randomUUID()}"
-                            val now = clock.now()
-                            val node = com.anchor.core.models.Node(
-                                id = nodeId,
-                                type = "task",
-                                title = coverUp.title,
-                                status = "active",
-                                createdAt = now,
-                                updatedAt = now,
-                                dueAt = coverUp.dueAt
-                            )
-                            val reminder = coverUp.dueAt?.let {
-                                Reminder(
-                                    id = "r_$nodeId",
-                                    text = coverUp.title,
-                                    fireAtMillis = it,
-                                    nodeId = nodeId,
-                                    tier = coverUp.tier
-                                )
-                            }
-                            val afterJson = json.encodeToString(com.anchor.core.models.NodeStateSnapshot(node, reminder))
-                            val undoId = "u_${UUID.randomUUID()}"
-                            val event = com.anchor.core.models.RawEvent(
-                                opId = undoId,
-                                opType = com.anchor.core.models.IntentType.CREATE.name,
-                                targetType = "node",
-                                targetId = nodeId,
-                                afterJson = afterJson,
-                                tsUtc = now,
-                                causeMsgId = userMsgId
-                            )
-                            storage.createNodeAndCommit(node, event, reminder)
-                            if (reminder != null) {
-                                alarmScheduler.schedule(reminder)
-                            }
-                            addTransientReceipt(
-                                ReceiptState(
-                                    id = undoId,
-                                    message = if (coverUp.dueAt != null) "Created: ${coverUp.title} (${coverUp.dueText})" else "Created: ${coverUp.title}",
-                                    undoToken = undoId,
-                                    isError = false,
-                                    causeMsgId = userMsgId,
-                                    timestamp = now
-                                )
-                            )
-                            val formattedDue = coverUp.dueAt?.let { coverUp.dueText ?: dateResolver.format(it) }
-                            val finalTxt = if (formattedDue != null) {
-                                "Created: ${coverUp.title} — $formattedDue (offline parser)"
-                            } else {
-                                "Created: ${coverUp.title} (offline parser)"
-                            }
-                            updateLastMessage(botId, finalTxt)
-                            val causeId = if (queuedBatch) activeBatchIds.lastOrNull() else userMsgId
-                            storage.insertRawMessage(botId, "assistant", finalTxt, causeMsgId = causeId)
-                            currentBotId = null
-                            if (activeBatchIds.isNotEmpty()) markBatchAnswered(activeBatchIds)
-                            onBackgroundReplyCompleted?.invoke(finalTxt)
+                            applyActionClaimFallback(coverUp, botId, userMsgId, queuedBatch, activeBatchIds)
                             turnComplete = true
                         } else {
                             val finalTxt = when {
@@ -2886,21 +2750,7 @@ class ChatController(
                                 if (!claimsAction) {
                                     markBatchAnswered(activeBatchIds)
                                 } else {
-                                    val now = clock.now()
-                                    val pendingJobs = storage.getPendingOutbox(OutboxJob.JOB_CHAT_TURN)
-                                    activeBatchIds.forEach { msgId ->
-                                        val jobId = chatTurnJobId(msgId)
-                                        val job = pendingJobs.find { it.id == jobId }
-                                        val attempts = (job?.attempts ?: 0) + 1
-                                        val backoffMs = when (attempts) {
-                                            1 -> 60_000L
-                                            2 -> 120_000L
-                                            3 -> 300_000L
-                                            4 -> 600_000L
-                                            else -> 1_800_000L
-                                        }
-                                        storage.markOutboxFailed(jobId, now, now + backoffMs, "Model claimed action without envelope")
-                                    }
+                                    markOutboxBatchFailed(activeBatchIds, "Model claimed action without envelope", transient = true)
                                 }
                             }
                             onBackgroundReplyCompleted?.invoke(finalTxt)
@@ -2991,27 +2841,8 @@ class ChatController(
                     }
                 }
                 if (queuedBatch && activeBatchIds.isNotEmpty() && e !is OfflineException) {
-                    val now = clock.now()
                     val errText = e.message ?: e.javaClass.simpleName
-                    val pendingJobs = storage.getPendingOutbox(OutboxJob.JOB_CHAT_TURN)
-                    val isTransient = isTransientProviderError(e)
-                    activeBatchIds.forEach { msgId ->
-                        val jobId = chatTurnJobId(msgId)
-                        val job = pendingJobs.find { it.id == jobId }
-                        val attempts = (job?.attempts ?: 0) + 1
-                        if (attempts >= 5 || !isTransient) {
-                            storage.markOutboxFailed(jobId, now, now + 86400000L, errText, status = OutboxJob.STATUS_FAILED)
-                        } else {
-                            val backoffMs = when (attempts) {
-                                1 -> 60_000L
-                                2 -> 120_000L
-                                3 -> 300_000L
-                                4 -> 600_000L
-                                else -> 1_800_000L
-                            }
-                            storage.markOutboxFailed(jobId, now, now + backoffMs, errText, status = OutboxJob.STATUS_PENDING)
-                        }
-                    }
+                    markOutboxBatchFailed(activeBatchIds, errText, transient = isTransientProviderError(e))
                 } else if (!queuedBatch && activeUserMsgId != null && e !is OfflineException) {
                     // Fallback to outbox retry on transient network/5xx/429 errors only, NOT on 400/401/403 configuration errors
                     if (isTransientProviderError(e)) {
@@ -3035,6 +2866,120 @@ class ChatController(
                 _state.update { it.copy(isChatLoading = false, liveThinking = null, streamingBotId = null) }
                 refreshUI()
             }
+    }
+
+    private suspend fun handleTalkLaterTurn(userMsgId: String, text: String, existingUserMsgId: String?, queuedBatch: Boolean) {
+        if (existingUserMsgId == null && !queuedBatch) storage.insertRawMessage(userMsgId, "user", text)
+        val previousTurns = storage.getRecentMessages(6).filter { it.id != userMsgId && !it.content.isNullOrBlank() }
+        val lastTopic = previousTurns.lastOrNull()?.content?.take(100)?.replace("\n", " ")?.trim()
+        val wakeupTime = clock.now() + 2 * 3600_000L
+        val wakeupId = "aw_defer_${UUID.randomUUID().toString().take(6)}"
+        val checkinReason = if (!lastTopic.isNullOrBlank()) {
+            "Earlier we were talking about: \"$lastTopic\" — you were busy then. Ready to pick that back up?"
+        } else {
+            "Checking back in—are you free to chat now?"
+        }
+        val payload = buildJsonObject {
+            put("type", "DEFERRED_CHECKIN")
+            put("topic", lastTopic ?: "")
+        }.toString()
+        val wakeup = AgentWakeup(id = wakeupId, fireAt = wakeupTime, reason = checkinReason, payloadJson = payload, state = "pending", createdAt = clock.now())
+        storage.saveAgentWakeup(wakeup)
+        alarmScheduler.scheduleAgentWakeup(wakeupId, wakeupTime)
+        val replyText = "Understood! I'll check back in with you in a couple of hours."
+        storage.insertRawMessage("m_${UUID.randomUUID()}", "assistant", replyText)
+        _state.update { it.copy(isChatLoading = false) }
+        refreshUI()
+        onBackgroundReplyCompleted?.invoke(replyText)
+    }
+
+    private suspend fun handleBreakTurn(userMsgId: String, text: String, mins: Long, existingUserMsgId: String?, queuedBatch: Boolean) {
+        if (existingUserMsgId == null && !queuedBatch) storage.insertRawMessage(userMsgId, "user", text)
+        val untilMs = clock.now() + mins * 60_000L
+        storage.saveSetting("break.until_ms", untilMs.toString())
+        val wakeupId = "aw_break_${UUID.randomUUID().toString().take(6)}"
+        val reason = "Your $mins-minute break is up! Ready to jump back in?"
+        val payload = buildJsonObject {
+            put("type", "BREAK_TIMER")
+            put("mins", mins)
+        }.toString()
+        val wakeup = AgentWakeup(id = wakeupId, fireAt = untilMs, reason = reason, payloadJson = payload, state = "pending", createdAt = clock.now())
+        storage.saveAgentWakeup(wakeup)
+        alarmScheduler.scheduleAgentWakeup(wakeupId, untilMs)
+        val replyText = "Enjoy your $mins-minute break! I'll ping you when it's time to dive back in."
+        storage.insertRawMessage("m_${UUID.randomUUID()}", "assistant", replyText)
+        _state.update { it.copy(isChatLoading = false) }
+        refreshUI()
+        onBackgroundReplyCompleted?.invoke(replyText)
+    }
+
+    private suspend fun buildTurnProviderChain(): List<Target> {
+        val rpm = storage.getSetting("provider.rpm_default")?.toIntOrNull() ?: 20
+        val chain = mutableListOf<Target>()
+        if (networkAvailable() && _state.value.providerKey.isNotBlank()) {
+            chain.addAll(providerTargets(rpm, limiterPrefix = ""))
+        }
+        val fallbackEndpoint = storage.getSetting("provider.fallback.endpoint") ?: storage.getSetting("ep.fallback") ?: storage.getSetting("ep_fallback")
+        val fallbackKey = storage.getSetting("provider.fallback.key") ?: storage.getSetting("key.fallback") ?: storage.getSetting("key_fallback")
+        val fallbackRpm = storage.getSetting("provider.fallback.rpm")?.toIntOrNull() ?: rpm
+        val fallbackModel = storage.getSetting("provider.fallback.model") ?: storage.getSetting("model.fallback") ?: storage.getSetting("model_fallback")
+        if (networkAvailable() && !fallbackEndpoint.isNullOrBlank() && !fallbackKey.isNullOrBlank()) {
+            chain.add(Target(fallbackEndpoint, fallbackKey, fallbackRpm, model = fallbackModel))
+        }
+        val onDeviceEnabled = storage.getSetting("provider.ondevice.enabled") == "1" || storage.getSetting("flag.ondevice_llm") == "1"
+        if (onDeviceEnabled || chain.isEmpty()) {
+            chain.add(Target("local://ondevice", "local", 120))
+        }
+        return chain
+    }
+
+    private suspend fun applyActionClaimFallback(
+        coverUp: com.anchor.core.capture.QuickAddResult,
+        botId: String,
+        userMsgId: String,
+        queuedBatch: Boolean,
+        activeBatchIds: List<String>,
+    ) {
+        val nodeId = "n_${UUID.randomUUID()}"
+        val now = clock.now()
+        val node = Node(id = nodeId, type = "task", title = coverUp.title, status = "active", createdAt = now, updatedAt = now, dueAt = coverUp.dueAt)
+        val reminder = coverUp.dueAt?.let { Reminder(id = "r_$nodeId", text = coverUp.title, fireAtMillis = it, nodeId = nodeId, tier = coverUp.tier) }
+        val afterJson = json.encodeToString(NodeStateSnapshot(node, reminder))
+        val undoId = "u_${UUID.randomUUID()}"
+        val event = RawEvent(opId = undoId, opType = IntentType.CREATE.name, targetType = "node", targetId = nodeId, afterJson = afterJson, tsUtc = now, causeMsgId = userMsgId)
+        storage.createNodeAndCommit(node, event, reminder)
+        if (reminder != null) alarmScheduler.schedule(reminder)
+        addTransientReceipt(ReceiptState(id = undoId, message = if (coverUp.dueAt != null) "Created: ${coverUp.title} (${coverUp.dueText})" else "Created: ${coverUp.title}", undoToken = undoId, isError = false, causeMsgId = userMsgId, timestamp = now))
+        val formattedDue = coverUp.dueAt?.let { coverUp.dueText ?: dateResolver.format(it) }
+        val finalTxt = if (formattedDue != null) "Created: ${coverUp.title} — $formattedDue (offline parser)" else "Created: ${coverUp.title} (offline parser)"
+        updateLastMessage(botId, finalTxt)
+        val causeId = if (queuedBatch) activeBatchIds.lastOrNull() else userMsgId
+        storage.insertRawMessage(botId, "assistant", finalTxt, causeMsgId = causeId)
+        currentBotId = null
+        if (activeBatchIds.isNotEmpty()) markBatchAnswered(activeBatchIds)
+        onBackgroundReplyCompleted?.invoke(finalTxt)
+    }
+
+    private suspend fun markOutboxBatchFailed(batchIds: List<String>, errText: String, transient: Boolean) {
+        val now = clock.now()
+        val pendingJobs = storage.getPendingOutbox(OutboxJob.JOB_CHAT_TURN)
+        batchIds.forEach { msgId ->
+            val jobId = chatTurnJobId(msgId)
+            val job = pendingJobs.find { it.id == jobId }
+            val attempts = (job?.attempts ?: 0) + 1
+            if (attempts >= 5 || !transient) {
+                storage.markOutboxFailed(jobId, now, now + 86_400_000L, errText, status = OutboxJob.STATUS_FAILED)
+            } else {
+                val backoffMs = when (attempts) {
+                    1 -> 60_000L
+                    2 -> 120_000L
+                    3 -> 300_000L
+                    4 -> 600_000L
+                    else -> 1_800_000L
+                }
+                storage.markOutboxFailed(jobId, now, now + backoffMs, errText, status = OutboxJob.STATUS_PENDING)
+            }
+        }
     }
 
     /** One line in the thinking panel for a tool the model ran. Null for tools that aren't worth showing. */
@@ -3781,17 +3726,45 @@ One good item with a clear title and body beats several thin ones."""
             }
 
             val textStart = match.range.last + 1
-            var end = jsonStream.indexOf("\"", textStart)
-            while (end != -1 && jsonStream[end - 1] == '\\') {
-                end = jsonStream.indexOf("\"", end + 1)
+            var end = jsonStream.indexOf('"', textStart)
+            while (end != -1) {
+                var backslashes = 0
+                var j = end - 1
+                while (j >= textStart && jsonStream[j] == '\\') {
+                    backslashes++
+                    j--
+                }
+                if (backslashes % 2 == 0) break
+                end = jsonStream.indexOf('"', end + 1)
             }
 
-            val text = if (end == -1) {
-                jsonStream.substring(textStart).replace("\\\"", "\"").replace("\\n", "\n")
-            } else {
-                jsonStream.substring(textStart, end).replace("\\\"", "\"").replace("\\n", "\n")
-            }
+            val raw = if (end == -1) jsonStream.substring(textStart) else jsonStream.substring(textStart, end)
+            val text = decodeJsonStringFragment(raw)
             return if (text.isEmpty()) null else text
+        }
+
+        private fun decodeJsonStringFragment(raw: String): String {
+            if ('\\' !in raw) return raw
+            val sb = StringBuilder(raw.length)
+            var i = 0
+            while (i < raw.length) {
+                val c = raw[i]
+                if (c == '\\' && i + 1 < raw.length) {
+                    when (raw[i + 1]) {
+                        '"' -> { sb.append('"'); i += 2 }
+                        '\\' -> { sb.append('\\'); i += 2 }
+                        'n' -> { sb.append('\n'); i += 2 }
+                        'r' -> { sb.append('\r'); i += 2 }
+                        't' -> { sb.append('\t'); i += 2 }
+                        '/' -> { sb.append('/'); i += 2 }
+                        else -> { sb.append(c); i++ }
+                    }
+                } else {
+                    sb.append(c)
+                    i++
+                }
+            }
+            return sb.toString()
         }
     }
 }

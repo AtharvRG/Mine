@@ -71,6 +71,7 @@ class MineApp : Application() {
     val captureNotificationIds = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     /** Frees the on-device chat model (gigabytes) when Android is short of memory. */
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         com.anchor.mine.provider.AndroidOnDeviceLlmEngine.onTrimMemory(level)
@@ -125,6 +126,7 @@ class MineApp : Application() {
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Synchronized
     fun startStorageInitialization(): Deferred<Storage> {
         if (sharedStorage.isCompleted) {
@@ -224,6 +226,7 @@ class MineApp : Application() {
      * Cancels all OS alarms, agent wakeups, clears DirectBoot store, cancels WorkManager,
      * and acquires DbGate exclusive write lock before quarantining files and purging state.
      */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     suspend fun resetDatabase(restart: Boolean = true) = withContext(Dispatchers.IO) {
         try {
             val scheduler = com.anchor.mine.alarms.AndroidAlarmScheduler(this@MineApp)

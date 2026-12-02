@@ -114,9 +114,11 @@ object DevLog {
         _calls.value = synchronized(calls) { calls.toList().asReversed() }
     }
 
+    private val prettyJson = kotlinx.serialization.json.Json { prettyPrint = true }
+
     /** Pretty-prints a JSON body for display; returns it unchanged when it isn't JSON. */
     fun pretty(body: String): String = try {
         val el = kotlinx.serialization.json.Json.parseToJsonElement(body)
-        kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), el)
+        prettyJson.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), el)
     } catch (_: Exception) { body }
 }

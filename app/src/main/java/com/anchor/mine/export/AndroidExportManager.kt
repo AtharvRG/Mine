@@ -72,6 +72,27 @@ class AndroidExportManager(
             return kek
         }
 
+        private val SECRET_META_KEYS = setOf(
+            "ep", "key", "mod",
+            "provider.fallback.key", "key_fallback",
+            "ambient.nim.keys", "ambient.nim_keys",
+        )
+
+        internal fun isCredentialMetaKey(lowerKey: String): Boolean =
+            lowerKey in SECRET_META_KEYS ||
+                lowerKey.startsWith("key.") ||
+                lowerKey.startsWith("key_") ||
+                lowerKey.endsWith(".key") ||
+                lowerKey.endsWith(".keys") ||
+                lowerKey.endsWith("_keys") ||
+                lowerKey.endsWith(".token") ||
+                lowerKey.endsWith("_token") ||
+                lowerKey.contains("api_key") ||
+                lowerKey.contains("auth_key") ||
+                lowerKey.contains("access_key") ||
+                lowerKey.contains("private_key") ||
+                lowerKey.contains("secret")
+
         internal fun wrapKey(dek: ByteArray, kek: ByteArray, nonce: ByteArray): ByteArray {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(kek, "AES"), GCMParameterSpec(128, nonce))
@@ -510,9 +531,10 @@ class AndroidExportManager(
                 if (table == "app_meta") {
                     val key = cursor.getString(cursor.getColumnIndexOrThrow("key"))
                     // Blueprint 15 §3.5 / Audit Part 3: Never export backup/auto-export passphrases
-                    if (key == "export.passphrase" || key == "backup.passphrase" || key.contains("passphrase")) continue
-                    // Filter API keys and fallback credentials when includeApiKeys is false
-                    if (!includeApiKeys && (key == "ep" || key == "key" || key == "mod" || key.contains("key") || key == "provider.fallback.key" || key == "key_fallback")) continue
+                    val lowerKey = key.lowercase()
+                    if (lowerKey == "export.passphrase" || lowerKey == "backup.passphrase" || lowerKey.contains("passphrase")) continue
+                    // Filter API keys and fallback credentials when includeApiKeys is false without dropping non-secret settings
+                    if (!includeApiKeys && isCredentialMetaKey(lowerKey)) continue
                 }
 
                 val map = mutableMapOf<String, JsonElement>()
@@ -527,6 +549,8 @@ class AndroidExportManager(
                                 val b64 = android.util.Base64.encodeToString(blob, android.util.Base64.NO_WRAP)
                                 map[cols[i]] = JsonPrimitive("b64:$b64")
                             }
+                            Cursor.FIELD_TYPE_NULL -> Unit
+                            else -> Unit
                         }
                     }
                 }
