@@ -1077,27 +1077,27 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
     private fun saveSoulFactInternal(db: androidx.sqlite.db.SupportSQLiteDatabase, fact: SoulFact) {
         val sensitiveVal = if (fact.sensitive) 1 else 0
         val localOnlyVal = if (fact.localOnly) 1 else 0
-        val updated = db.compileStatement(
-            "UPDATE soul_fact SET category = ?, statement = ?, confidence = ?, source = ?, origin = ?, status = ?, sensitive = ?, local_only = ?, updated_at = ? WHERE id = ?"
-        ).use { stmt ->
-            stmt.bindString(1, fact.category)
-            stmt.bindString(2, fact.statement)
-            stmt.bindDouble(3, fact.confidence)
-            stmt.bindString(4, fact.source)
-            stmt.bindString(5, fact.origin)
-            stmt.bindString(6, fact.status)
-            stmt.bindLong(7, sensitiveVal.toLong())
-            stmt.bindLong(8, localOnlyVal.toLong())
-            stmt.bindLong(9, fact.createdAt)
-            stmt.bindString(10, fact.id)
-            stmt.executeUpdateDelete()
-        }
-        if (updated == 0) {
-            db.execSQL(
-                "INSERT INTO soul_fact (id, device_id, category, statement, confidence, source, origin, status, sensitive, local_only, hlc, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
-                arrayOf<Any>(fact.id, deviceId, fact.category, fact.statement, fact.confidence, fact.source, fact.origin, fact.status, sensitiveVal, localOnlyVal, fact.createdAt, fact.createdAt)
+        db.execSQL(
+            """
+            INSERT INTO soul_fact (id, device_id, category, statement, confidence, source, origin, status, sensitive, local_only, hlc, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                category = excluded.category,
+                statement = excluded.statement,
+                confidence = excluded.confidence,
+                source = excluded.source,
+                origin = excluded.origin,
+                status = excluded.status,
+                sensitive = excluded.sensitive,
+                local_only = excluded.local_only,
+                updated_at = excluded.updated_at
+            """.trimIndent(),
+            arrayOf<Any>(
+                fact.id, deviceId, fact.category, fact.statement, fact.confidence,
+                fact.source, fact.origin, fact.status, sensitiveVal, localOnlyVal,
+                fact.createdAt, fact.createdAt
             )
-        }
+        )
     }
 
     override suspend fun saveSoulFact(fact: SoulFact) = withIoDb {
@@ -1336,28 +1336,21 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
 
     override suspend fun saveReliabilityState(state: ReliabilityState) = withIoDb {
         val db = dbHelper.writableDatabase
-        val lca = state.lastCheckAt
-        val sc = state.score
-        val ij = state.issuesJson
-        val sh = state.sweeperHeartbeat
-        val p95 = state.p95LatencyMs
-
-        val updated = db.compileStatement(
-            "UPDATE reliability_state SET last_check_at = ?, score = ?, issues_json = ?, sweeper_heartbeat = ?, p95_latency_ms = ? WHERE id = 1"
-        ).use { stmt ->
-            if (lca != null) stmt.bindLong(1, lca) else stmt.bindNull(1)
-            if (sc != null) stmt.bindString(2, sc) else stmt.bindNull(2)
-            if (ij != null) stmt.bindString(3, ij) else stmt.bindNull(3)
-            if (sh != null) stmt.bindLong(4, sh) else stmt.bindNull(4)
-            if (p95 != null) stmt.bindLong(5, p95.toLong()) else stmt.bindNull(5)
-            stmt.executeUpdateDelete()
-        }
-        if (updated == 0) {
-            db.execSQL(
-                "INSERT INTO reliability_state (id, last_check_at, score, issues_json, sweeper_heartbeat, p95_latency_ms) VALUES (1, ?, ?, ?, ?, ?)",
-                arrayOf<Any?>(state.lastCheckAt, state.score, state.issuesJson, state.sweeperHeartbeat, state.p95LatencyMs)
+        db.execSQL(
+            """
+            INSERT INTO reliability_state (id, last_check_at, score, issues_json, sweeper_heartbeat, p95_latency_ms)
+            VALUES (1, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                last_check_at = excluded.last_check_at,
+                score = excluded.score,
+                issues_json = excluded.issues_json,
+                sweeper_heartbeat = excluded.sweeper_heartbeat,
+                p95_latency_ms = excluded.p95_latency_ms
+            """.trimIndent(),
+            arrayOf<Any?>(
+                state.lastCheckAt, state.score, state.issuesJson, state.sweeperHeartbeat, state.p95LatencyMs
             )
-        }
+        )
     }
 
     override suspend fun recordReminderFire(fire: ReminderFire) = withIoDb {

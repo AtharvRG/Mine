@@ -2,6 +2,10 @@
 // Copyright (C) 2026 Mine contributors
 // Part of Mine. See LICENSE in the repository root.
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -27,18 +31,106 @@ val liveEndpoint: String = localProps.getProperty("Endpoint")?.trim()
     ?: "https://api.mistral.ai/v1/chat/completions"
 val liveModel: String = localProps.getProperty("Model")?.trim() ?: "mistral-small-latest"
 
+val onnxRuntimeVersion = "1.27.0"
+
+fun elfHash(name: String): Int {
+    var h = 0L
+    for (b in name.toByteArray(Charsets.US_ASCII)) {
+        h = ((h shl 4) + (b.toInt() and 0xff)) and 0xffffffffL
+        val g = h and 0xf0000000L
+        if (g != 0L) h = h xor (g ushr 24)
+        h = h and g.inv()
+    }
+    return h.toInt()
+}
+
+fun alignOrtVerneedInElf(bytes: ByteArray, targetVer: String): ByteArray {
+    if (bytes.size < 64 || bytes[0] != 0x7f.toByte() || bytes[1] != 'E'.code.toByte() ||
+        bytes[2] != 'L'.code.toByte() || bytes[3] != 'F'.code.toByte() || bytes[5] != 1.toByte()
+    ) return bytes
+    val is64 = when (bytes[4].toInt()) { 2 -> true; 1 -> false; else -> return bytes }
+    val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    val shOff = if (is64) buf.getLong(40).toInt() else buf.getInt(32)
+    val shEntSize = buf.getShort(if (is64) 58 else 46).toInt() and 0xffff
+    val shNum = buf.getShort(if (is64) 60 else 48).toInt() and 0xffff
+    val shStrNdx = buf.getShort(if (is64) 62 else 50).toInt() and 0xffff
+    if (shStrNdx >= shNum || shOff <= 0) return bytes
+
+    fun secOff(i: Int): Int {
+        val b = shOff + i * shEntSize
+        return if (is64) buf.getLong(b + 24).toInt() else buf.getInt(b + 16)
+    }
+    fun secSize(i: Int): Int {
+        val b = shOff + i * shEntSize
+        return if (is64) buf.getLong(b + 32).toInt() else buf.getInt(b + 20)
+    }
+    fun cstr(base: Int, off: Int): String {
+        var end = base + off
+        while (end < bytes.size && bytes[end] != 0.toByte()) end++
+        return String(bytes, base + off, end - (base + off), Charsets.US_ASCII)
+    }
+
+    val shStrBase = secOff(shStrNdx)
+    var dynStrBase = -1
+    var verNeedBase = -1
+    var verNeedSize = -1
+    for (i in 0 until shNum) {
+        val nameOff = buf.getInt(shOff + i * shEntSize)
+        when (cstr(shStrBase, nameOff)) {
+            ".dynstr" -> dynStrBase = secOff(i)
+            ".gnu.version_r" -> {
+                verNeedBase = secOff(i)
+                verNeedSize = secSize(i)
+            }
+        }
+    }
+    if (dynStrBase < 0 || verNeedBase < 0 || verNeedSize <= 0) return bytes
+
+    val targetBytes = targetVer.toByteArray(Charsets.US_ASCII)
+    val targetHash = elfHash(targetVer)
+    var p = verNeedBase
+    val end = verNeedBase + verNeedSize
+    while (p + 16 <= end) {
+        val vnCnt = buf.getShort(p + 2).toInt() and 0xffff
+        val vnFileOff = buf.getInt(p + 4)
+        val vnAux = buf.getInt(p + 8)
+        val vnNext = buf.getInt(p + 12)
+        if (cstr(dynStrBase, vnFileOff) == "libonnxruntime.so") {
+            var ap = p + vnAux
+            for (k in 0 until vnCnt) {
+                val vnaNameOff = buf.getInt(ap + 8)
+                val vnaNext = buf.getInt(ap + 12)
+                val curVer = cstr(dynStrBase, vnaNameOff)
+                if (curVer.startsWith("VERS_") && curVer != targetVer) {
+                    require(curVer.length == targetBytes.size) {
+                        "Cannot align ORT symbol version $curVer -> $targetVer: byte length differs"
+                    }
+                    System.arraycopy(targetBytes, 0, bytes, dynStrBase + vnaNameOff, targetBytes.size)
+                    buf.putInt(ap, targetHash)
+                }
+                if (vnaNext == 0) break
+                ap += vnaNext
+            }
+        }
+        if (vnNext == 0) break
+        p += vnNext
+    }
+    return bytes
+}
+
 // One ONNX Runtime for the whole app. sherpa-onnx's AAR and onnxruntime-android both ship
-// libonnxruntime.so; with pickFirst the build kept whichever came first, and when that was the copy
-// ONNX Runtime Java was not built against, every search model and the Woof voice failed with
-// "Could not initialize class ai.onnxruntime.OrtEnvironment". Here the AAR is copied without its
-// libonnxruntime.so, so the onnxruntime-android copy is the only one and sherpa links to it (both
-// use only the stable C API). Pass -PsherpaOwnOrt=true to build with sherpa's copy instead.
+// libonnxruntime.so, and sherpa's native libs link against OrtGetApiBase@VERS_1.28.2 while
+// onnxruntime-android 1.27.0 exports VERS_1.27.0 (supporting C API versions [1, 27], covering
+// sherpa's requested ORT_API_VERSION=26). Strip sherpa's bundled libonnxruntime.so (which lacks
+// XNNPACK) and rewrite sherpa's .gnu.version_r VERS_* dependency to match onnxruntime-android.
 val sherpaAar: File = run {
     val source = file("libs/sherpa-onnx-2.0.1.aar")
     val keepOwn = (project.findProperty("sherpaOwnOrt") as String?)?.toBoolean() == true
     if (keepOwn || !source.exists()) return@run source
-    val out = layout.buildDirectory.file("sherpa/sherpa-onnx-2.0.1-shared-ort.aar").get().asFile
-    if (!out.exists() || out.lastModified() < source.lastModified()) {
+    val targetSymVer = "VERS_$onnxRuntimeVersion"
+    val out = layout.buildDirectory.file("sherpa/sherpa-onnx-2.0.1-shared-ort-$onnxRuntimeVersion.aar").get().asFile
+    val buildFile = file("build.gradle.kts")
+    if (!out.exists() || out.lastModified() < source.lastModified() || out.lastModified() < buildFile.lastModified()) {
         out.parentFile.mkdirs()
         val tmp = File(out.parentFile, out.name + ".tmp")
         ZipInputStream(source.inputStream().buffered()).use { zin ->
@@ -47,13 +139,22 @@ val sherpaAar: File = run {
                     val entry = zin.nextEntry ?: break
                     if (!entry.isDirectory && entry.name.endsWith("/libonnxruntime.so")) continue
                     zout.putNextEntry(ZipEntry(entry.name))
-                    if (!entry.isDirectory) zin.copyTo(zout)
+                    if (!entry.isDirectory) {
+                        if (entry.name.endsWith(".so")) {
+                            zout.write(alignOrtVerneedInElf(zin.readBytes(), targetSymVer))
+                        } else {
+                            zin.copyTo(zout)
+                        }
+                    }
                     zout.closeEntry()
                 }
             }
         }
-        if (out.exists()) out.delete()
-        tmp.renameTo(out)
+        Files.move(
+            tmp.toPath(),
+            out.toPath(),
+            StandardCopyOption.REPLACE_EXISTING
+        )
     }
     out
 }
@@ -270,7 +371,7 @@ dependencies {
     // ONNX Runtime for downloadable sentence-embedding models (IBM Granite R2, MiniLM, BGE).
     // This copy of libonnxruntime.so is the only one in the APK (see sherpaAar above). HUMAN-GATED:
     // verify on device that voice (sherpa) and embeddings (ORT Java) both load.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:$onnxRuntimeVersion")
 
     // Jsoup for Safe Web Search HTML Sanitization & Reader Mode
     implementation("org.jsoup:jsoup:1.18.3")

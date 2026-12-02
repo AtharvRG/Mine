@@ -11,6 +11,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -491,6 +492,7 @@ class SherpaVoiceEngine private constructor(
     }
 
     companion object {
+        private const val TAG = "SherpaVoiceEngine"
         @Volatile
         private var instance: SherpaVoiceEngine? = null
         @Volatile
@@ -537,7 +539,8 @@ class SherpaVoiceEngine private constructor(
                 if (System.currentTimeMillis() < nextRetryAt) return null
                 val created = try {
                     create(context.applicationContext, customPaths)
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Voice engine creation threw", t)
                     null
                 }
                 if (created == null || (!created.isSttAvailable && !created.isTtsAvailable && !created.isVadAvailable && !created.isSpeakerExtractorAvailable)) {
@@ -611,7 +614,8 @@ class SherpaVoiceEngine private constructor(
 
             val vad = if (paths.vadPresent) try {
                 Vad(null, sileroConfig(paths))
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.e(TAG, "Silero VAD init failed for ${paths.vadModel.absolutePath}", t)
                 null
             } else null
 
@@ -633,7 +637,8 @@ class SherpaVoiceEngine private constructor(
                     modelConfig = modelConfig
                 )
                 OnlineRecognizer(null, recConfig)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.e(TAG, "Zipformer STT init failed", t)
                 null
             } else null
 
@@ -649,7 +654,8 @@ class SherpaVoiceEngine private constructor(
                     lengthScale = 1.0f
                 )
                 OfflineTts(null, OfflineTtsConfig(model = OfflineTtsModelConfig(kitten = kitten, numThreads = threads, debug = false, provider = "cpu")))
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.e(TAG, "Kitten TTS init failed", t)
                 null
             } else if (paths.ttsComplete) try {
                 val kokoroConfig = OfflineTtsKokoroModelConfig(
@@ -669,7 +675,8 @@ class SherpaVoiceEngine private constructor(
                 )
                 val ttsConfig = OfflineTtsConfig(model = ttsModelConfig)
                 OfflineTts(null, ttsConfig)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.e(TAG, "Kokoro TTS init failed (model=${paths.ttsModel.absolutePath}, lexiconExists=${paths.ttsLexicon.exists()}, dataDirExists=${paths.ttsDataDir.exists()}, dictDir=${paths.ttsDictDir?.absolutePath})", t)
                 null
             } else null
 
@@ -686,7 +693,8 @@ class SherpaVoiceEngine private constructor(
                 } else {
                     null
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.e(TAG, "Speaker extractor init failed", t)
                 null
             } else null
 

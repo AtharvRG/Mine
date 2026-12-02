@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 
 class BootReceiver : BroadcastReceiver() {
     companion object {
+        @Volatile internal var storageOverrideForTest: ((Context) -> kotlinx.coroutines.Deferred<com.anchor.core.storage.Storage>)? = null
         /** H-03 (R-03): sent when storage failed at boot and the retry slot comes due. */
         const val ACTION_STORAGE_RETRY = "com.anchor.mine.alarms.ACTION_STORAGE_RETRY"
         const val REQUEST_CODE_STORAGE_RETRY = 9107
@@ -147,7 +148,8 @@ class BootReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
-                val storage = (context.applicationContext as MineApp).ensureStorageInitialized().await()
+                val storage = (storageOverrideForTest?.invoke(context)
+                    ?: (context.applicationContext as MineApp).ensureStorageInitialized()).await()
                 val scheduler = AndroidAlarmScheduler(context)
                 val clock = SystemClock()
 

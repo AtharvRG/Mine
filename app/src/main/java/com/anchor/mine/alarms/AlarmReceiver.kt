@@ -35,6 +35,24 @@ class AlarmReceiver : BroadcastReceiver() {
             return status in setOf("done", "cancelled", "paused", "archived")
         }
 
+        private fun silenceAction(context: Context, reminderId: String): NotificationCompat.Action {
+            val silenceIntent = Intent(context, ReminderActionReceiver::class.java).apply {
+                action = ReminderActionReceiver.ACTION_SILENCE
+                putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, reminderId.hashCode())
+            }
+            val silencePending = PendingIntent.getBroadcast(
+                context,
+                reminderId.hashCode() + 4,
+                silenceIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            return NotificationCompat.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Silence",
+                silencePending
+            ).build()
+        }
+
         fun transformTextForInProgress(baseText: String): String {
             val startRegex = Regex("""^(?i)start[:\s]+(.*)$""")
             return if (startRegex.containsMatchIn(baseText)) {
@@ -90,17 +108,7 @@ class AlarmReceiver : BroadcastReceiver() {
                         .setAutoCancel(true)
 
                     if (notifyTier == AlarmTier.ALARM) {
-                        val silenceIntent = Intent(context, ReminderActionReceiver::class.java).apply {
-                            action = ReminderActionReceiver.ACTION_SILENCE
-                            putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, id.hashCode())
-                        }
-                        val silencePending = PendingIntent.getBroadcast(
-                            context,
-                            id.hashCode() + 4,
-                            silenceIntent,
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                        )
-                        directBootBuilder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Silence", silencePending)
+                        directBootBuilder.addAction(silenceAction(context, id))
                     }
 
                     val notification = directBootBuilder.build()
@@ -234,21 +242,9 @@ class AlarmReceiver : BroadcastReceiver() {
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
                     builder.addAction(android.R.drawable.ic_lock_idle_alarm, "Snooze 10m", snoozePending)
-
-                    val silenceIntent = Intent(context, ReminderActionReceiver::class.java).apply {
-                        action = ReminderActionReceiver.ACTION_SILENCE
-                        putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, id.hashCode())
-                    }
-                    val silencePending = PendingIntent.getBroadcast(
-                        context,
-                        id.hashCode() + 4,
-                        silenceIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                    builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Silence", silencePending)
-                } else {
-                    builder.addAction(com.anchor.mine.capture.CaptureNotifications.replyAction(context, id.hashCode()))
                 }
+                // Keep total action count <= 3 on ALARM tier (Done, Snooze 10m, Reply) so SystemUI never clips Reply.
+                builder.addAction(com.anchor.mine.capture.CaptureNotifications.replyAction(context, id.hashCode()))
 
                 if (customSoundUri != null) {
                     try {
@@ -402,20 +398,9 @@ class AlarmReceiver : BroadcastReceiver() {
                     .setAutoCancel(true)
 
                 if (fallbackTier == AlarmTier.ALARM) {
-                    val silenceIntent = Intent(context, ReminderActionReceiver::class.java).apply {
-                        action = ReminderActionReceiver.ACTION_SILENCE
-                        putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, id.hashCode())
-                    }
-                    val silencePending = PendingIntent.getBroadcast(
-                        context,
-                        id.hashCode() + 4,
-                        silenceIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                    fallbackBuilder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Silence", silencePending)
-                } else {
-                    fallbackBuilder.addAction(com.anchor.mine.capture.CaptureNotifications.replyAction(context, id.hashCode()))
+                    fallbackBuilder.addAction(silenceAction(context, id))
                 }
+                fallbackBuilder.addAction(com.anchor.mine.capture.CaptureNotifications.replyAction(context, id.hashCode()))
 
                 val notification = fallbackBuilder.build()
                 if (fallbackTier == AlarmTier.ALARM && !isMissed) {
