@@ -140,14 +140,14 @@ class R7ReceiptsTest {
         val receiptInitial = controller.state.value.receipts.first()
         assertNotNull("Undo token must be valid initially", receiptInitial.undoToken)
 
-        // Advance clock by 25 hours (past 24h expiration limit)
+        // Phase 2: change cards stay undoable after 24h (the user asked for every change to stay undoable).
         clock.currentTime += 25 * 3600 * 1000L
         controller.onAction(UiAction.RefreshStats)
-        waitUntil { controller.state.value.receipts.first().undoToken == null }
+        Thread.sleep(200)
 
         val receiptAfter25h = controller.state.value.receipts.first()
         assertEquals("Receipt message must remain visible after 24h", receiptInitial.message, receiptAfter25h.message)
-        assertNull("Undo token must be absent after 24 hours", receiptAfter25h.undoToken)
+        assertNotNull("Undo token must still be present after 24 hours", receiptAfter25h.undoToken)
     }
 
     @Test

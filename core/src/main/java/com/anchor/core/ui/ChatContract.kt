@@ -13,15 +13,27 @@ data class ReceiptState(
     val undoToken: String?,
     val isError: Boolean = false,
     val causeMsgId: String? = null,
-    val timestamp: Long = 0L
+    val timestamp: Long = 0L,
+    /** Already undone: shown struck through, never hidden, so the history stays honest. */
+    val undone: Boolean = false,
+    /** Titles of open items that hang off this one (sub-tasks, follow-ups): undo warns first. */
+    val dependents: List<String> = emptyList(),
+    /** One more line for the change card: type, due time, where it came from. */
+    val detail: String? = null
 )
 
 data class UiState(
     val chatMessages: List<ChatMessage> = emptyList(),
+    /** The turn in progress: reasoning and steps so far (null when none or idle). */
+    val liveThinking: LiveThinking? = null,
+    /** Saved thinking traces for the visible replies, by assistant message id. */
+    val reasoningByMsg: Map<String, ThinkingTrace> = emptyMap(),
     val receipts: List<ReceiptState> = emptyList(),
     val openProposals: List<com.anchor.core.models.Proposal> = emptyList(),
     val proposedSoulFacts: List<com.anchor.core.models.SoulFact> = emptyList(),
     val staleItems: List<com.anchor.core.models.Node> = emptyList(),
+    /** Phase 7: questions from the graph (moot steps, unblocked items, duplicates, clashes). */
+    val graphSuggestions: List<com.anchor.core.graph.GraphSuggestion> = emptyList(),
     val inboxCount: Int = 0,
     val urgentItems: List<com.anchor.core.models.Node> = emptyList(),
     val isChatLoading: Boolean = false,
@@ -143,7 +155,13 @@ data class UiState(
     /** Messages per day key (yyyy-MM-dd) over the last 60 days, for the date dial and heat map. */
     val chatDayCounts: Map<String, Int> = emptyMap(),
     /** True once the first full read from storage has landed (the UI stops showing skeletons). */
-    val initialLoadComplete: Boolean = false
+    val initialLoadComplete: Boolean = false,
+    /** The user's current logical day (yyyy-MM-dd, by their day-start time). The chat shows only this day. */
+    val todayKey: String = "",
+    /** Message ids hidden by an edit (the original of an edited message and what it removed). */
+    val editedAwayIds: Set<String> = emptySet(),
+    /** The assistant message being written right now, or null. */
+    val streamingBotId: String? = null,
 ) {
     /** Blueprint 41 §2: the banner the user sees while messages wait. Null when nothing is queued. */
     val offlineQueuedText: String?
@@ -160,7 +178,10 @@ sealed interface UiAction {
     data class UpdateDraft(val text: String) : UiAction
     data object SendMessage : UiAction
     data object Stop : UiAction
-    data class Undo(val token: String) : UiAction
+    /** [cascade]: also cancel the open items that depend on it (the card asked first). */
+    data class Undo(val token: String, val cascade: Boolean = false) : UiAction
+    /** The ↑ button: read this message and its neighbours and save what's worth remembering. */
+    data class RememberMessage(val messageId: String) : UiAction
     data class ConfirmProposal(val proposalId: String, val choiceId: String) : UiAction
     data class AcceptSoulFact(val factId: String) : UiAction
     data class RejectSoulFact(val factId: String) : UiAction
@@ -183,12 +204,16 @@ sealed interface UiAction {
     }
     data class ImportProviderConfig(val payload: String) : UiAction
     data object RunSelfTest : UiAction
+    /** Same test through the gentle path (notification only, no alarm-clock icon; Doze may delay it). */
+    data object RunGentleSelfTest : UiAction
     data object RefreshStats : UiAction
     data object PromptResetDatabase : UiAction
     data class ConfirmResetDatabase(val confirm: Boolean) : UiAction
     data class AddFollowUp(val srcNodeId: String, val dstNodeId: String) : UiAction
     data class RemoveFollowUp(val edgeId: String) : UiAction
     data class KeepStale(val nodeId: String) : UiAction
+    /** Phase 7: the user's answer to a graph suggestion. */
+    data class ResolveGraphSuggestion(val id: String, val accept: Boolean) : UiAction
     data class CancelStale(val nodeId: String) : UiAction
     /** Row 20: (re)read the Items and Soul lists from storage for the Memory tab. */
     data object LoadMemory : UiAction
@@ -291,8 +316,17 @@ sealed interface UiAction {
     data object RejectProviderImport : UiAction
 
     // ---- Direct actions used by the companion UI. Deterministic: no model call. ----
-    /** Sends [text] as a chat turn without going through the composer draft. */
-    data class SendText(val text: String, val replyToId: String? = null) : UiAction
+    /**
+     * Sends [text] as a chat turn without going through the composer draft. [via] says how it
+     * arrived when it was not typed ([MessageAttrs.VIA_VOICE] and so on).
+     */
+    data class SendText(val text: String, val replyToId: String? = null, val via: String? = null) : UiAction
+
+    /**
+     * The user changed a message they sent and wants it answered again (see [ChatEdits] for how
+     * far the edit reaches). Only today's messages can be edited.
+     */
+    data class EditMessage(val messageId: String, val newText: String) : UiAction
     /** Something wrote to the chat outside a turn (see ChatEvents): re-read it. */
     data object ExternalMessagesChanged : UiAction
     /** Re-sends the last user message whose turn failed (see `UiState.lastFailedMsgId`). */

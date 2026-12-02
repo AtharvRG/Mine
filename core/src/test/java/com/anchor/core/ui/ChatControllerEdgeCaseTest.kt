@@ -555,7 +555,9 @@ class ChatControllerEdgeCaseTest {
         val lastMsg = storage.messages.last()
         assertEquals("assistant", lastMsg.role)
         org.junit.Assert.assertTrue(lastMsg.content?.contains("Handling your request.") == true)
-        org.junit.Assert.assertTrue(lastMsg.content?.contains("Missing intent") == true)
+        // The error is shown as its receipt; it is never written into Mine's reply, where the model
+        // would later read it back as something it said.
+        org.junit.Assert.assertFalse(lastMsg.content?.contains("Missing intent") == true)
     }
 
     @Test

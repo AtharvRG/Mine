@@ -28,6 +28,8 @@ interface HttpTransport {
 
 sealed interface StreamEvent {
     data class TextDelta(val text: String) : StreamEvent
+    /** The model's reasoning, when the provider streams it separately from the answer. */
+    data class ReasoningDelta(val text: String) : StreamEvent
     data class ToolCallStart(val index: Int, val name: String) : StreamEvent
     data class Finish(val reason: String) : StreamEvent
     data object Clear : StreamEvent

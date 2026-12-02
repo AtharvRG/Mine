@@ -25,4 +25,5 @@ data class RequestMessage(
 // --- RESPONSE MODELS ---
 @Serializable data class ChatChunk(val choices: List<Choice>? = null)
 @Serializable data class Choice(val delta: Delta? = null, val finish_reason: String? = null)
-@Serializable data class Delta(val content: String? = null)
+/** `reasoning_content` (DeepSeek, NVIDIA NIM, vLLM) or `reasoning` (OpenRouter and others). */
+@Serializable data class Delta(val content: String? = null, val reasoning_content: String? = null, val reasoning: String? = null)

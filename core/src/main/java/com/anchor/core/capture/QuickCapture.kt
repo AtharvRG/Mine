@@ -75,11 +75,14 @@ object QuickCapture {
      * P1-03 (Patch F): Enqueues an OutboxJob with kind JOB_CHAT_TURN so pending captures are tracked
      * deterministically without fragile assistant message heuristics.
      */
-    suspend fun store(storage: Storage, text: String): String? {
+    suspend fun store(storage: Storage, text: String, via: String? = null): String? {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
         val id = newMessageId()
-        storage.insertRawMessage(id, "user", trimmed)
+        // [via] tags how it arrived ("Replied from a notification", "Call note") in the chat.
+        val attrs = com.anchor.core.ui.MessageAttrs.user(via = via)
+        if (attrs != null) storage.insertRawMessageWithAttrs(id, "user", trimmed, null, attrs)
+        else storage.insertRawMessage(id, "user", trimmed)
         val now = System.currentTimeMillis()
         try {
             storage.enqueueOutbox(

@@ -24,13 +24,33 @@ data class ReplyRef(val id: String, val preview: String, val role: String, val d
  *  - `kind`: "proactive" when Mine started the conversation (a check-in, nudge, wake-up),
  *    "reminder" for a fired reminder line. Absent for ordinary turns.
  *  - `source`: what produced a proactive message ("wakeup", "nudge", "place", "call").
+ *  - `sub`: the finer reason within a source ("morning", "left_home", "missed", ...).
+ *  - `reason`: a short line naming why Mine wrote it (the follow-up the user asked for).
+ *  - `via`: how a user message arrived when it was not typed in the composer ("voice",
+ *    "notification", "call_note", "capture").
+ *  - `edit_of`: the message this one replaces after an edit; `bridge`: "1" on the context line
+ *    that carries a conversation over a day boundary.
  */
 object MessageAttrs {
     const val KIND_PROACTIVE = "proactive"
     const val KIND_REMINDER = "reminder"
+    const val KIND_BRIDGE = "bridge"
     const val PREVIEW_CHARS = 160
 
-    data class Parsed(val replyTo: ReplyRef?, val kind: String?, val source: String?)
+    const val VIA_VOICE = "voice"
+    const val VIA_NOTIFICATION = "notification"
+    const val VIA_CALL_NOTE = "call_note"
+    const val VIA_CAPTURE = "capture"
+
+    data class Parsed(
+        val replyTo: ReplyRef?,
+        val kind: String?,
+        val source: String?,
+        val sub: String? = null,
+        val reason: String? = null,
+        val via: String? = null,
+        val editOf: String? = null,
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -41,17 +61,34 @@ object MessageAttrs {
         ref.dayKey?.let { put("reply_day", it) }
     }.toString()
 
-    fun proactive(source: String, kind: String = KIND_PROACTIVE): String = buildJsonObject {
+    fun proactive(source: String, kind: String = KIND_PROACTIVE, sub: String? = null, reason: String? = null): String = buildJsonObject {
         put("kind", kind)
         put("source", source)
+        sub?.takeIf { it.isNotBlank() }?.let { put("sub", it) }
+        reason?.takeIf { it.isNotBlank() }?.let { put("reason", it.take(120)) }
     }.toString()
+
+    /** Attrs for a user message: an optional quote, how it arrived, and what it replaces. Null when empty. */
+    fun user(reply: ReplyRef? = null, via: String? = null, editOf: String? = null): String? {
+        if (reply == null && via.isNullOrBlank() && editOf.isNullOrBlank()) return null
+        return buildJsonObject {
+            if (reply != null) {
+                put("reply_to", reply.id)
+                put("reply_preview", reply.preview.take(PREVIEW_CHARS))
+                put("reply_role", reply.role)
+                reply.dayKey?.let { put("reply_day", it) }
+            }
+            via?.takeIf { it.isNotBlank() }?.let { put("via", it) }
+            editOf?.takeIf { it.isNotBlank() }?.let { put("edit_of", it) }
+        }.toString()
+    }
 
     fun parse(attrs: String?): Parsed {
         if (attrs.isNullOrBlank()) return Parsed(null, null, null)
         val o = runCatching { json.parseToJsonElement(attrs).jsonObject }.getOrNull() ?: return Parsed(null, null, null)
         fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
         val reply = s("reply_to")?.let { id -> ReplyRef(id, s("reply_preview").orEmpty(), s("reply_role") ?: "assistant", s("reply_day")) }
-        return Parsed(reply, s("kind"), s("source"))
+        return Parsed(reply, s("kind"), s("source"), s("sub"), s("reason"), s("via"), s("edit_of"))
     }
 
     /**

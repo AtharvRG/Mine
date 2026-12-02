@@ -116,7 +116,7 @@ object ChatResilience {
         SmallTalkKind.BYE to Regex("(?i)^(?:bye|goodbye|see\\s*(?:you|ya)|cya|ttyl|talk\\s*later|later|alvida|chalo bye)\\b.*"),
         SmallTalkKind.WHO_ARE_YOU to Regex("(?i)^(?:who\\s*are\\s*you|what\\s*are\\s*you|what\\s*can\\s*you\\s*do|tum\\s*kaun\\s*ho)\\b.*"),
         SmallTalkKind.GREETING to Regex("(?i)^(?:hi+|hey+|hello+|hii+|heya|hola|namaste|namaskar|yo|sup|good\\s*(?:afternoon|evening))\\b.*"),
-        SmallTalkKind.LAUGH to Regex("(?i)^(?:lol+|lmao+|haha+|hehe+|rofl|😂|🤣)+.*"),
+        SmallTalkKind.LAUGH to Regex("(?i)^(?:lol+|lmao+|haha+|hehe+|rofl|\uD83D\uDE02|\uD83E\uDD23)+.*"),
         SmallTalkKind.ACK to Regex("(?i)^(?:ok(?:ay)?|k+|cool|nice|great|alright|got it|sure|fine|theek\\s*hai|accha|achha|hmm+)\\b.*"),
     )
 
@@ -148,8 +148,8 @@ object ChatResilience {
             SmallTalkKind.THANKS -> "Anytime."
             SmallTalkKind.HOW_ARE_YOU -> "I'm good, thanks for asking. How are you doing?"
             SmallTalkKind.BYE -> "Talk soon${name?.let { ", $it" } ?: ""}."
-            SmallTalkKind.ACK -> "👍"
-            SmallTalkKind.LAUGH -> "😄"
+            SmallTalkKind.ACK -> "Got it."
+            SmallTalkKind.LAUGH -> "Ha. Glad that landed."
             SmallTalkKind.WHO_ARE_YOU -> "I'm Mine, your personal assistant. I keep track of your tasks, reminders, notes and what matters to you, and I'm happy to just talk too."
         }
         if (connected) return base
@@ -176,5 +176,35 @@ object ChatResilience {
     fun isProgressOnly(reply: String): Boolean {
         val t = reply.trim()
         return t.isEmpty() || (t.length <= 80 && PROGRESS_ONLY.matches(t))
+    }
+
+    /**
+     * The reply when a tool still failed after the model's retry and it wrote nothing usable.
+     * Plain words about what didn't work, never the internal error string.
+     */
+    fun toolFailureReply(failedTools: List<String>): String {
+        val tools = failedTools.toSet()
+        return when {
+            tools == setOf("web_search") -> "I couldn't run that web search just now. Want me to try again, or answer from what I already know?"
+            tools.all { it == "search_memory" || it == "search_history" } && tools.isNotEmpty() -> "I couldn't look through your memory just now. Could you say a bit more about what you're after?"
+            else -> "I couldn't finish that just now. The details are in the note below; tell me if you want me to try again."
+        }
+    }
+
+    /** Internal tool errors that older versions stored as Mine's own reply. */
+    private val INTERNAL_ERROR_LINE = Regex(
+        "^(?:Missing (?:query for web search|query|statement|intent|hint|title|token|proposal|choice|node_id|id)|" +
+            "Duplicate tool call ignored|Tool not supported yet|Unknown intent|[A-Z_]{3,} is not supported yet|" +
+            "Security: URL blocked: .*|Blocked: this turn read web content\\..*|" +
+            "Web search is (?:disabled|off)\\..*|Fact has been rejected by user and is suppressed)$"
+    )
+
+    /**
+     * True when a stored assistant message is nothing but internal tool errors. Such rows are kept
+     * in the log but left out of the model's history, so it never reads them as things it said.
+     */
+    fun isInternalToolError(content: String?): Boolean {
+        val lines = content?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        return lines.isNotEmpty() && lines.all { INTERNAL_ERROR_LINE.matches(it) }
     }
 }

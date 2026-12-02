@@ -85,24 +85,25 @@ class ContextEngine(
         return maxOf(0L, latest.second - earliestInWindow.second)
     }
 
+    /**
+     * [ssid] and the first of [bssids] describe the network the phone is connected to. When
+     * [connected] is false the connection dropped and [bssids] are access points still visible in
+     * a scan: they can keep you at a place by BSSID, never by name.
+     */
     @Synchronized
     fun onWifiSignal(
         ssid: String?,
         bssids: List<String>,
         knownPlaces: List<Pair<Place, PlaceSignal>>,
-        tsUtc: Long = clock.now()
+        tsUtc: Long = clock.now(),
+        connected: Boolean = ssid != null,
     ): List<ContextTrigger> {
         lastSignalUtc = tsUtc
 
         val matchedPlace = knownPlaces.firstOrNull { (_, signal) ->
-            val wifi = signal.wifiJson
-            if (wifi != null) {
-                val ssidMatch = !ssid.isNullOrBlank() && wifi.contains("\"ssid\":\"$ssid\"", ignoreCase = true)
-                val bssidMatch = bssids.isNotEmpty() && bssids.any { bssid ->
-                    wifi.contains(bssid, ignoreCase = true)
-                }
-                ssidMatch || bssidMatch
-            } else false
+            val saved = WifiNetworks.parse(signal.wifiJson)
+            if (connected) WifiNetworks.matches(saved, ssid, bssids.firstOrNull())
+            else WifiNetworks.matches(saved, null, null, visibleBssids = bssids)
         }?.first
 
         val targetPlace = when {

@@ -66,7 +66,9 @@ enum class ModelAssetKind(val wire: String) {
     VAD("vad"),
     STT("stt"),
     TTS("tts"),
-    SPEAKER("speaker");
+    SPEAKER("speaker"),
+    /** A small chat model run on the phone (LiteRT-LM), used as the last backup. */
+    LLM("llm");
 
     companion object {
         fun fromWire(value: String): ModelAssetKind =

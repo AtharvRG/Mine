@@ -39,7 +39,10 @@ class NotificationReaderEngine(
         if (decision is ReadDecision.Drop) return Outcome(decision, null, null, null)
 
         val parts = NotificationSpeech.parts(n)
-        val suggestion = if (settings.captureSuggestions) NotificationSuggestions.extract(n) else null
+        // Never propose from codes, and only from notifications that look like real people.
+        val verdict = NotificationTrust.evaluate(n)
+        val secret = NotificationTrust.isSecretCode(n)
+        val suggestion = if (settings.captureSuggestions && !secret && verdict.trusted) NotificationSuggestions.extract(n) else null
         val heard = HeardNotification(
             id = newId(),
             postedAt = n.postedAt,
@@ -50,6 +53,8 @@ class NotificationReaderEngine(
             spoken = decision is ReadDecision.Speak,
             holdReason = (decision as? ReadDecision.Hold)?.reason,
             suggestion = suggestion,
+            trust = verdict.score,
+            distrustReasons = if (verdict.trusted) emptyList() else verdict.reasons + listOfNotNull("a security code".takeIf { secret }),
         )
         feed.add(heard)
         val speech = (decision as? ReadDecision.Speak)?.speech

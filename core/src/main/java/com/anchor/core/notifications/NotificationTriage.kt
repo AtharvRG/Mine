@@ -34,7 +34,9 @@ class NotificationTriage(
         prune(ctx.nowMs)
 
         if (!s.enabled) return ReadDecision.Drop(SkipReason.DISABLED)
-        if (!ctx.ambientActive) return ReadDecision.Drop(SkipReason.AMBIENT_OFF)
+        // Independent mode reads (for the Inbox) without ambient listening; it only speaks when
+        // ambient is on too.
+        if (!ctx.ambientActive && !s.independent) return ReadDecision.Drop(SkipReason.AMBIENT_OFF)
         if (n.packageName == ctx.ownPackage) return ReadDecision.Drop(SkipReason.OWN_APP)
         if (n.isOngoing) return ReadDecision.Drop(SkipReason.ONGOING)
         if (n.isGroupSummary) return ReadDecision.Drop(SkipReason.GROUP_SUMMARY)
@@ -44,7 +46,9 @@ class NotificationTriage(
         if (n.packageName in s.blockedPackages) return ReadDecision.Drop(SkipReason.BLOCKED_APP)
 
         val explicitlyAllowed = n.packageName in s.allowedPackages
-        when (s.scope) {
+        // Independent mode only ever reads apps the user ticked: none by default.
+        val scope = if (s.independent) AppScope.ALLOWLIST else s.scope
+        when (scope) {
             AppScope.ALLOWLIST -> if (!explicitlyAllowed) return ReadDecision.Drop(SkipReason.NOT_IN_SCOPE)
             AppScope.MESSAGES -> if (!explicitlyAllowed && !n.isMessaging && n.category != IncomingNotification.CATEGORY_MISSED_CALL) {
                 return ReadDecision.Drop(SkipReason.NOT_IN_SCOPE)
@@ -61,7 +65,7 @@ class NotificationTriage(
 
         // From here on the notification is news. Holds keep it in the feed without speaking.
         val hold = when {
-            !s.speak -> SkipReason.SPEECH_OFF
+            !s.speak || !ctx.ambientActive -> SkipReason.SPEECH_OFF
             ctx.inCall -> SkipReason.IN_CALL
             ctx.conversationBusy -> SkipReason.CONVERSATION
             s.respectQuietHours && isQuiet(ctx) -> SkipReason.QUIET_HOURS

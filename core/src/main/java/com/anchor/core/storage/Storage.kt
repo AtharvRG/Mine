@@ -43,6 +43,18 @@ interface Storage {
     /** The newest [limit] messages, **oldest first** — the order the conversation was written. */
     suspend fun getRecentMessages(limit: Int): List<ChatMessage>
 
+    /** Developer mode: every live edge, for the graph view. */
+    suspend fun getAllEdges(limit: Int = 2_000): List<com.anchor.core.models.Edge> = emptyList()
+    /** Developer mode: table names and row counts (read-only inspector). */
+    suspend fun devTables(): List<Pair<String, Long>> = emptyList()
+    /** Developer mode: a page of rows, every value as text, secrets masked. */
+    suspend fun devRows(table: String, limit: Int, offset: Int): List<Map<String, String?>> = emptyList()
+
+    /** Saves a reply's thinking trace (JSON) in raw_message.reasoning. Default: not kept (test fakes). */
+    suspend fun saveMessageReasoning(messageId: String, traceJson: String) {}
+    /** Thinking traces for these messages, by id. */
+    suspend fun getMessageReasoning(messageIds: Collection<String>): Map<String, String> = emptyMap()
+
     suspend fun getSetting(key: String): String?
     suspend fun saveSetting(key: String, value: String)
 
@@ -115,6 +127,11 @@ interface Storage {
      */
     suspend fun saveEmbedding(ownerType: String, ownerId: String, modelVersion: String, vector: com.anchor.core.retrieval.QuantVector) {}
     suspend fun getEmbeddings(ownerType: String, modelVersion: String): List<Pair<String, com.anchor.core.retrieval.QuantVector>> = emptyList()
+    /** Owners of [ownerType] that already have a vector from [modelVersion]; lets a re-index resume. */
+    suspend fun embeddedOwnerIds(ownerType: String, modelVersion: String): Set<String> =
+        getEmbeddings(ownerType, modelVersion).mapTo(HashSet()) { it.first }
+    /** Removes vectors made by any model other than [modelVersion]. Returns how many went. */
+    suspend fun deleteEmbeddingsExcept(modelVersion: String): Int = 0
     suspend fun deleteEmbedding(ownerType: String, ownerId: String) {}
 
     /**
@@ -128,6 +145,16 @@ interface Storage {
     suspend fun hasUndo(token: String): Boolean
     suspend fun getUndoneOpIds(sinceUtc: Long = 0L): Set<String>
     suspend fun getRecentEvents(limit: Int): List<RawEvent>
+
+    /**
+     * Changes caused by these messages (raw_event.cause_msg_id), oldest first, for the per-message
+     * change cards. Default scans recent events so test fakes keep working; Android overrides with SQL.
+     */
+    suspend fun getEventsByCause(msgIds: Collection<String>): List<RawEvent> {
+        if (msgIds.isEmpty()) return emptyList()
+        val ids = msgIds.toSet()
+        return getRecentEvents(2_000).filter { it.causeMsgId in ids }
+    }
     suspend fun insertRawEvent(event: RawEvent)
 
     suspend fun getProactiveState(): com.anchor.core.models.ProactiveState

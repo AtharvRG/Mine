@@ -19,15 +19,15 @@ object WhatsNewCatalog {
 
     fun buildWhatsNewCard(): String {
         return """
-✨ **Welcome to Mine v1.1!**
+**Welcome to Mine v1.1!**
 
 Here is what's new in this release:
-• ⚡ **Offline Quick Add**: Instantly schedule tasks and alarms offline without waiting for connectivity.
-• 🔄 **Habits & Streaks**: Recurring reminders with daily streak calculation and grace windows.
-• 🔍 **Hybrid Vector Search**: On-device EmbeddingGemma 2 vectors fused with SQLite FTS5 BM25.
-• 🛡️ **Direct-Boot Safety Net**: Alarms fire reliably even after a device restart before phone unlock.
-• 📄 **Readable Markdown Export**: Clean, plain-text human-readable backup archive.
-• 🌐 **Multi-Target Fallback**: Automatic, resilient failover across multiple AI providers.
+• **Offline Quick Add**: Instantly schedule tasks and alarms offline without waiting for connectivity.
+• **Habits & Streaks**: Recurring reminders with daily streak calculation and grace windows.
+• **Hybrid Vector Search**: On-device EmbeddingGemma 2 vectors fused with SQLite FTS5 BM25.
+• **Direct-Boot Safety Net**: Alarms fire reliably even after a device restart before phone unlock.
+• **Readable Markdown Export**: Clean, plain-text human-readable backup archive.
+• **Multi-Target Fallback**: Automatic, resilient failover across multiple AI providers.
         """.trimIndent()
     }
 }

@@ -6,8 +6,10 @@ package com.anchor.core.gateway
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
@@ -37,7 +39,7 @@ object EnvelopeParser {
             val firstStart = clean.indexOf("{")
             if (firstStart != -1 && firstStart < end) {
                 try {
-                    val parsed = json.decodeFromString<ToolEnvelope>(clean.substring(firstStart, end + 1))
+                    val parsed = decodeEnvelope(clean.substring(firstStart, end + 1))
                     if (parsed.reply.isNotBlank() || parsed.calls.isNotEmpty()) return parsed
                 } catch (_: Exception) {}
             }
@@ -47,7 +49,7 @@ object EnvelopeParser {
                 var candidateStart = clean.lastIndexOf("{", end - 1)
                 while (candidateStart > firstStart) {
                     try {
-                        val parsed = json.decodeFromString<ToolEnvelope>(clean.substring(candidateStart, end + 1))
+                        val parsed = decodeEnvelope(clean.substring(candidateStart, end + 1))
                         if (parsed.reply.isNotBlank() || parsed.calls.isNotEmpty()) return parsed
                     } catch (_: Exception) {}
                     candidateStart = clean.lastIndexOf("{", candidateStart - 1)
@@ -114,7 +116,7 @@ object EnvelopeParser {
                     }
                     if (bracketEnd != -1) {
                         try {
-                            json.decodeFromString<List<ToolCall>>(clean.substring(bracketStart, bracketEnd + 1))
+                            decodeCalls(clean.substring(bracketStart, bracketEnd + 1))
                         } catch (_: Exception) {
                             emptyList()
                         }
@@ -128,6 +130,68 @@ object EnvelopeParser {
         }
 
         return null
+    }
+
+    // ---- shape normalisation -------------------------------------------------------------------
+    //
+    // Models trained on OpenAI-style function calling often write a call as
+    // {"name":"web_search","arguments":{...}} or {"function":{"name":..,"arguments":"{...}"}}, or put
+    // the arguments straight on the call ({"tool":"web_search","query":".."}). Decoded strictly,
+    // all of these arrived with empty args ("Missing query for web search") or failed the whole
+    // envelope. Every shape is folded into {"tool":..,"args":{..}} before decoding.
+
+    private val TOOL_NAME_KEYS = listOf("tool", "name", "tool_name", "function", "action")
+    private val ARG_KEYS = listOf("args", "arguments", "parameters", "params", "input")
+    private val CALL_META_KEYS = (TOOL_NAME_KEYS + ARG_KEYS + listOf("call_id")).toSet()
+
+    private fun decodeEnvelope(text: String): ToolEnvelope {
+        val root = json.parseToJsonElement(text)
+        val obj = root as? JsonObject ?: return json.decodeFromString<ToolEnvelope>(text)
+        val reply = (obj["reply"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["message"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["response"] as? JsonPrimitive)?.contentOrNull
+            ?: ""
+        val rawCalls = obj["calls"] ?: obj["tool_calls"] ?: obj["tools"]
+        return ToolEnvelope(reply = reply, calls = normalizeCalls(rawCalls))
+    }
+
+    private fun decodeCalls(text: String): List<ToolCall> = normalizeCalls(json.parseToJsonElement(text))
+
+    internal fun normalizeCalls(element: JsonElement?): List<ToolCall> = when (element) {
+        is JsonArray -> element.mapNotNull { normalizeCall(it) }
+        is JsonObject -> listOfNotNull(normalizeCall(element))
+        else -> emptyList()
+    }
+
+    internal fun normalizeCall(element: JsonElement): ToolCall? {
+        val obj = element as? JsonObject ?: return null
+        // OpenAI nests the whole call under "function".
+        val fn = obj["function"] as? JsonObject
+        val source = fn ?: obj
+        val name = TOOL_NAME_KEYS.firstNotNullOfOrNull { k -> (source[k] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } }
+            ?: (obj["tool"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val rawArgs = ARG_KEYS.firstNotNullOfOrNull { k -> source[k] ?: obj[k] }
+        val args: Map<String, JsonElement> = when (rawArgs) {
+            is JsonObject -> rawArgs
+            // Some providers send arguments as a JSON string.
+            is JsonPrimitive -> rawArgs.contentOrNull?.let { str ->
+                runCatching { json.parseToJsonElement(str) as? JsonObject }.getOrNull()
+            } ?: emptyMap()
+            else -> emptyMap()
+        }
+        // Arguments written straight on the call object.
+        // "type" and "id" are real arguments for some tools (propose_change type=task), so they are
+        // only dropped when they carry OpenAI's call metadata.
+        val loose = obj.filter { (k, v) ->
+            when {
+                k in CALL_META_KEYS -> false
+                k == "type" -> (v as? JsonPrimitive)?.contentOrNull != "function"
+                k == "id" -> (v as? JsonPrimitive)?.contentOrNull?.startsWith("call_") != true
+                else -> true
+            }
+        }
+        return ToolCall(tool = name, args = if (args.isEmpty()) loose else loose + args)
     }
 
     /**

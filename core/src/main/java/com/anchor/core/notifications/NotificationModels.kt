@@ -132,6 +132,12 @@ data class NotificationReadSettings(
     val captureSuggestions: Boolean = true,
     /** Upper bound on spoken notifications per rolling minute; the rest are summarised. */
     val maxPerMinute: Int = 4,
+    /**
+     * Read notifications for the Inbox even when ambient listening is off. In this mode only the
+     * apps the user ticked are read (none until they pick some) and nothing is spoken unless
+     * ambient listening is also on.
+     */
+    val independent: Boolean = false,
 ) {
     fun toSettings(): Map<String, String> = mapOf(
         KEY_ENABLED to if (enabled) "1" else "0",
@@ -144,6 +150,7 @@ data class NotificationReadSettings(
         KEY_QUIET to if (respectQuietHours) "1" else "0",
         KEY_CAPTURE to if (captureSuggestions) "1" else "0",
         KEY_MAX_PER_MIN to maxPerMinute.coerceIn(1, 20).toString(),
+        KEY_INDEPENDENT to if (independent) "1" else "0",
     )
 
     companion object {
@@ -157,10 +164,11 @@ data class NotificationReadSettings(
         const val KEY_QUIET = "notif_read.quiet_hours"
         const val KEY_CAPTURE = "notif_read.capture"
         const val KEY_MAX_PER_MIN = "notif_read.max_per_min"
+        const val KEY_INDEPENDENT = "notif_read.independent"
 
         val ALL_KEYS = listOf(
             KEY_ENABLED, KEY_SPEAK, KEY_CONTENT, KEY_SCOPE, KEY_ALLOW, KEY_BLOCK,
-            KEY_HEADPHONES, KEY_QUIET, KEY_CAPTURE, KEY_MAX_PER_MIN,
+            KEY_HEADPHONES, KEY_QUIET, KEY_CAPTURE, KEY_MAX_PER_MIN, KEY_INDEPENDENT,
         )
 
         private fun csv(v: String?): Set<String> =
@@ -180,6 +188,7 @@ data class NotificationReadSettings(
                 respectQuietHours = get(KEY_QUIET)?.let { it == "1" } ?: d.respectQuietHours,
                 captureSuggestions = get(KEY_CAPTURE)?.let { it == "1" } ?: d.captureSuggestions,
                 maxPerMinute = get(KEY_MAX_PER_MIN)?.toIntOrNull()?.coerceIn(1, 20) ?: d.maxPerMinute,
+                independent = get(KEY_INDEPENDENT) == "1",
             )
         }
     }
@@ -268,4 +277,8 @@ data class HeardNotification(
     val holdReason: SkipReason?,
     val suggestion: NotificationSuggestion? = null,
     val suggestionSaved: Boolean = false,
+    /** 0..100: how believable it looked (NotificationTrust). */
+    val trust: Int? = null,
+    /** Why a suggestion was not proposed ("has a link", "reads like a promo"). */
+    val distrustReasons: List<String> = emptyList(),
 )

@@ -181,7 +181,7 @@ open class SharedFakeStorage(var clock: Clock = SystemClock()) : Storage {
     override suspend fun getRankedCandidates(now: Long, staleCutoffMs: Long, perTierLimit: Int): List<Node> {
         val freshActive = activeNodes.filter {
             (it.status == "active" || it.status == "in_progress" || it.status == "paused") &&
-            !it.localOnly &&
+            !it.localOnly && !isContextOnly(it) &&
             ((it.dueAt != null && it.dueAt > now) || maxOf(it.updatedAt, it.createdAt) == 0L || (now - maxOf(it.updatedAt, it.createdAt) <= staleCutoffMs))
         }
 
@@ -222,7 +222,7 @@ open class SharedFakeStorage(var clock: Clock = SystemClock()) : Storage {
     override suspend fun getActiveNodeCounts(now: Long, staleCutoffMs: Long, includeLocalOnly: Boolean): NodeCounts = synchronized(this) {
         val nonStaleOpen = activeNodes.filter {
             (it.status == "active" || it.status == "in_progress" || it.status == "paused") &&
-            (includeLocalOnly || !it.localOnly) &&
+            (includeLocalOnly || !it.localOnly) && !isContextOnly(it) &&
             ((it.dueAt != null && it.dueAt > now) || maxOf(it.updatedAt, it.createdAt) == 0L || (now - maxOf(it.updatedAt, it.createdAt) <= staleCutoffMs))
         }
         val totalOpen = nonStaleOpen.size
@@ -233,7 +233,7 @@ open class SharedFakeStorage(var clock: Clock = SystemClock()) : Storage {
     override suspend fun getStaleNodes(now: Long, cutoffMs: Long, includeLocalOnly: Boolean): List<Node> = synchronized(this) {
         activeNodes.filter {
             (it.status == "active" || it.status == "in_progress" || it.status == "paused") &&
-            (includeLocalOnly || !it.localOnly) &&
+            (includeLocalOnly || !it.localOnly) && !isContextOnly(it) &&
             (maxOf(it.updatedAt, it.createdAt) > 0L && (now - maxOf(it.updatedAt, it.createdAt) > cutoffMs)) &&
             (it.dueAt == null || it.dueAt <= now)
         }.sortedByDescending { it.createdAt }
@@ -374,6 +374,7 @@ open class SharedFakeStorage(var clock: Clock = SystemClock()) : Storage {
     override suspend fun getHomePriorityList(now: Long, limit: Int): List<Node> {
         val freshActive = activeNodes.filter {
             (it.status == "active" || it.status == "in_progress" || it.status == "paused") &&
+            !isContextOnly(it) &&
             ((it.dueAt != null && it.dueAt > now) || maxOf(it.updatedAt, it.createdAt) == 0L || (now - maxOf(it.updatedAt, it.createdAt) <= 30L * 24 * 3600 * 1000L))
         }
         return rankHomeNodes(freshActive, now).take(limit)
@@ -424,7 +425,10 @@ open class SharedFakeStorage(var clock: Clock = SystemClock()) : Storage {
             it.status == "open" && it.id.isNotBlank() && (proposalCreatedAt[it.id] ?: 0L) > expiryThreshold
         }
     }
-    override suspend fun getUrgentNodes(includeLocalOnly: Boolean): List<Node> = activeNodes.filter { (it.status == "active" || it.status == "in_progress") && (includeLocalOnly || !it.localOnly) }.sortedWith(compareBy<Node> { it.dueAt == null }.thenBy { it.dueAt }).take(3)
+    /** Same as AndroidStorage: people and places are context, never on a to-do list. */
+    private fun isContextOnly(n: Node) = n.type == "person" || n.type == "place"
+
+    override suspend fun getUrgentNodes(includeLocalOnly: Boolean): List<Node> = activeNodes.filter { (it.status == "active" || it.status == "in_progress") && (includeLocalOnly || !it.localOnly) && !isContextOnly(it) }.sortedWith(compareBy<Node> { it.dueAt == null }.thenBy { it.dueAt }).take(3)
     override suspend fun getActiveSoulFacts(includeLocalOnly: Boolean): List<SoulFact> = soulFacts.filter { (it.status == "active" || it.status == "pinned") && (includeLocalOnly || !it.localOnly) }
 
     override suspend fun updateNodeAndCommit(node: Node, event: RawEvent, deleteReminderId: String?, upsertReminder: Reminder?, consumeProposalId: String?, softDeleteEdgeIds: List<String>) {
@@ -598,6 +602,7 @@ open class SharedFakeStorage(var clock: Clock = SystemClock()) : Storage {
     }
 
     override suspend fun getEdge(id: String): Edge? = edges.find { it.id == id && it.deletedAt == null }
+    override suspend fun getAllEdges(limit: Int): List<Edge> = edges.filter { it.deletedAt == null }.sortedByDescending { it.createdAt }.take(limit)
 
     override suspend fun getEdgesForSource(srcId: String, type: String?): List<Edge> {
         return edges.filter { it.srcId == srcId && (type == null || it.type == type) && it.deletedAt == null }

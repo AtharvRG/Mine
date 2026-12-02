@@ -40,24 +40,47 @@ class Gateway(
         causeMsgId: String? = null,
         untrustedContentInTurn: Boolean = false
     ): ToolResult {
+        val result = executeToolInner(call, executedCalls, userMessage, causeMsgId, untrustedContentInTurn)
+        if (com.anchor.core.devlog.DevLog.enabled) {
+            val outcome = when (result) {
+                is ToolResult.Committed -> "ok: ${result.message}"
+                is ToolResult.Error -> "error: ${result.reason}"
+                is ToolResult.Ambiguous -> "? ${result.message}"
+                is ToolResult.NeedsConfirm -> "? ${result.message}"
+                is ToolResult.NeedsTime -> "? needs a time"
+                is ToolResult.NotFound -> "∅ ${result.hint}"
+                is ToolResult.Data -> "data (${result.text.length} chars)"
+            }
+            com.anchor.core.devlog.DevLog.event("memory", "${call.tool}: $outcome", "cause=$causeMsgId\nargs=${call.args}")
+        }
+        return result
+    }
+
+    private suspend fun executeToolInner(
+        call: ToolCall,
+        executedCalls: MutableSet<String>,
+        userMessage: String?,
+        causeMsgId: String?,
+        untrustedContentInTurn: Boolean
+    ): ToolResult {
         if (untrustedContentInTurn && call.tool in MUTATING_TOOLS) {
             return ToolResult.Error("Blocked: this turn read web content. Ask the user to confirm the change in their own words first.")
         }
         val args = EnvelopeParser.resolveArgs(call)
         // Keyed on the raw arguments: resolution drops placeholders, which would make two
         // genuinely different calls look identical and silently drop the second one.
-        if (!executedCalls.add(EnvelopeParser.dedupeKey(call))) return ToolResult.Error("Duplicate tool call ignored")
+        if (!executedCalls.add(EnvelopeParser.dedupeKey(call))) return ToolResult.Error(DUPLICATE_CALL)
 
         return when (call.tool) {
             "search_memory" -> {
-                val query = args["query"] ?: ""
+                val query = queryArg(args)
                 val limit = (args["limit"]?.toIntOrNull() ?: 6).coerceIn(1, 12)
                 val results = hybridRetriever?.search(query, limit) ?: storage.searchMemoryFts(query, limit)
                 ToolResult.Data(formatSearchResults(results))
             }
             // Blueprint 23 §5: the original messages, for when exact earlier wording matters.
             "search_history" -> {
-                val query = args["query"] ?: ""
+                val query = queryArg(args)
                 if (query.isBlank()) return ToolResult.Error("Missing query")
                 val limit = (args["limit"]?.toIntOrNull() ?: 5).coerceIn(1, 10)
                 ToolResult.Data(formatSearchResults(storage.searchHistory(query, limit)))
@@ -116,7 +139,8 @@ class Gateway(
                 val replyMsg = if (targetStatus == "active") "Added to Soul: $statement" else "Proposed to Soul: $statement"
                 ToolResult.Committed("CREATE", sId, replyMsg, uId)
             }
-            "undo" -> handleUndo(args["token"] ?: "")
+            "undo" -> handleUndo(args["token"] ?: "", cascade = args["cascade"]?.equals("true", ignoreCase = true) == true)
+            "link_items" -> handleLinkItems(args, causeMsgId)
             "confirm_change" -> handleConfirmChange(args["proposal"] ?: "", args["choice"] ?: "", userMessage)
             "keep_stale" -> handleKeepStale(args["node_id"] ?: args["id"] ?: "")
             "cancel_stale" -> handleCancelStale(args["node_id"] ?: args["id"] ?: "")
@@ -202,9 +226,7 @@ class Gateway(
                         val opts = timeResolution.candidateMillis.map { millis ->
                             ProposalOption(millis.toString(), dateResolver.formatTimeOnly(millis, timeZone))
                         }
-                        val type = (args["type"] ?: "task").lowercase().take(50)
-                        val validTypes = listOf("task", "event", "note", "habit")
-                        val safeType = if (type in validTypes) type else "task"
+                        val safeType = NodeTypes.normalize(args["type"])
                         val priority = args["priority"]?.toIntOrNull() ?: 0
                         val severity = args["severity"]?.toIntOrNull() ?: 0
                         val pinned = args["pinned"]?.toBooleanStrictOrNull() ?: false
@@ -245,7 +267,9 @@ class Gateway(
                         }
                     }
                     is DateResolution.Failed -> {
-                        if (intent in listOf(IntentType.CANCEL, IntentType.COMPLETE)) null
+                        // A vague time ("this week", "after exams") must not lose the whole item:
+                        // CREATE keeps it undated and writes the words into its body.
+                        if (intent in listOf(IntentType.CANCEL, IntentType.COMPLETE, IntentType.CREATE)) null
                         else return ToolResult.Error("Could not understand the time '$dueText'. Ask the user to clarify.")
                     }
                 }
@@ -283,11 +307,18 @@ class Gateway(
                         }
 
                         if (title.isBlank()) return ToolResult.Error("Missing title: ask the user what it is for.")
-                        val type = (args["type"] ?: "task").lowercase().take(50)
-                        val validTypes = listOf("task", "event", "note", "habit")
-                        val safeType = if (type in validTypes) type else "task"
+                        val safeType = NodeTypes.normalize(args["type"])
+                        val extras = createExtras(args, vagueWhen = if (timeResolution is DateResolution.Failed) dueText else null)
 
-                        if (!isAutoTitled) {
+                        if (!isAutoTitled && safeType in setOf(NodeTypes.PROJECT, NodeTypes.GOAL, NodeTypes.PERSON, NodeTypes.PLACE)) {
+                            // Mentioning a project or person again is not a new one: link to the existing item.
+                            val same = storage.findActiveNodesByTitle(title).firstOrNull { it.type == safeType }
+                            if (same != null) {
+                                linkExtras(same.id, extras, causeMsgId)
+                                return ToolResult.Data("Already in memory: ${aliasFor("n", same.id)} | ${same.type} | ${same.title}")
+                            }
+                        }
+                        if (!isAutoTitled && extras.status != "done") {
                             val matchingNodes = storage.findActiveNodesByTitle(title)
                             val duplicate = matchingNodes.firstOrNull { existing ->
                                 isNearMatch(existing.dueAt, targetTimeMillis)
@@ -339,7 +370,7 @@ class Gateway(
                         val recurrenceRule = args["recurrence_rule"] ?: args["recurrence"] ?: args["rrule"]
                         val contextTrigger = args["context_trigger"] ?: if (args["on_leave_home"] == "true") "ON_LEAVE_HOME" else null
                         val fallbackFireAt = args["fallback_fire_at"]?.toLongOrNull()
-                        handleCreate(title, safeType, targetTimeMillis, followUpTo, priority, severity, pinned, tier, recurrenceRule, causeMsgId, contextTrigger = contextTrigger, fallbackFireAt = fallbackFireAt)
+                        handleCreate(title, safeType, targetTimeMillis, followUpTo, priority, severity, pinned, tier, recurrenceRule, causeMsgId, contextTrigger = contextTrigger, fallbackFireAt = fallbackFireAt, extras = extras)
                     }
                     IntentType.CANCEL, IntentType.COMPLETE, IntentType.RESCHEDULE -> {
                         val timeForResolver = if (intent == IntentType.RESCHEDULE) null else targetTimeMillis
@@ -502,7 +533,7 @@ class Gateway(
             }
             "web_search" -> {
                 if (!webSearchEnabled || webSearchEngine == null) {
-                    return ToolResult.Error("Web search is disabled. Enable the globe toggle 🌐 to search the web.")
+                    return ToolResult.Error("Web search is off. Turn on the globe toggle to let Mine search the web.")
                 }
                 val fetchUrl = (args["fetch_url"] ?: args["url"] ?: "").trim()
                 if (fetchUrl.isNotBlank()) {
@@ -510,8 +541,8 @@ class Gateway(
                         return ToolResult.Error("Security: URL blocked: $fetchUrl")
                     }
                 }
-                val query = (args["query"] ?: args["q"] ?: "").trim()
-                if (query.isBlank() && fetchUrl.isBlank()) return ToolResult.Error("Missing query for web search")
+                val query = queryArg(args)
+                if (query.isBlank() && fetchUrl.isBlank()) return ToolResult.Error(MISSING_WEB_QUERY)
                 val limit = (args["limit"]?.toIntOrNull() ?: 3).coerceIn(1, 5)
                 val searchResults = if (query.isNotBlank()) webSearchEngine.search(query, limit).toMutableList() else mutableListOf()
                 if (fetchUrl.isNotBlank()) {
@@ -979,7 +1010,7 @@ class Gateway(
                         val uId = "u_${UUID.randomUUID()}"
                         val event = RawEvent(uId, "COMPLETE", "node", newNode.id, beforeJson = beforeJson, afterJson = afterJson, tsUtc = now)
                         storage.updateNodeAndCommit(newNode, event, deleteReminderId = null, upsertReminder = nextRem, consumeProposalId = proposal.id)
-                        ToolResult.Committed("COMPLETE", newNode.id, "Completed: ${newNode.title} (🔥 ${newNode.streakCurrent} streak)", uId)
+                        ToolResult.Committed("COMPLETE", newNode.id, "Completed: ${newNode.title} (${newNode.streakCurrent}-day streak)", uId)
                     } else {
                         val newNode = node.copy(status = "done", closedAt = now, updatedAt = now)
                         val beforeJson = json.encodeToString(NodeStateSnapshot(node, oldRem))
@@ -1215,7 +1246,8 @@ class Gateway(
         causeMsgId: String? = null,
         consumeProposalId: String? = null,
         contextTrigger: String? = null,
-        fallbackFireAt: Long? = null
+        fallbackFireAt: Long? = null,
+        extras: CreateExtras = CreateExtras()
     ): ToolResult {
         val followUpEdge: Edge?
         val followUpEdgeEvent: RawEvent?
@@ -1266,18 +1298,26 @@ class Gateway(
             target
         } else fallbackFireAt
 
+        val status = when (extras.status) { "done" -> "done"; "in_progress" -> "in_progress"; else -> "active" }
         val node = Node(
-            nId, type, title, "active", dueAt,
+            nId, type, title, status, dueAt,
             createdAt = now, updatedAt = now,
+            closedAt = if (status == "done") now else null,
             priority = priority, severity = severity, pinned = pinned,
             recurrenceRule = effectiveRRule,
+            lastCompletedAt = if (status == "done") now else null,
             originalDueAt = dueAt,
             contextTrigger = contextTrigger,
-            fallbackFireAt = effectiveFallback
+            fallbackFireAt = effectiveFallback,
+            body = extras.body,
+            source = extras.source ?: "chat",
+            origin = "extracted"
         )
 
-        // Fix: Auto-create the reminder inherently so the LLM doesn't have to call a separate tool
-        val reminder = dueAt?.let { Reminder("r_$nId", title, it, nId, tier = tier, rrule = effectiveRRule) }
+        // Fix: Auto-create the reminder inherently so the LLM doesn't have to call a separate tool.
+        // Nothing to remind about for something already done, or for a person/place/note.
+        val wantsReminder = status != "done" && type !in NodeTypes.CONTEXT_ONLY
+        val reminder = dueAt?.takeIf { wantsReminder }?.let { Reminder("r_$nId", title, it, nId, tier = tier, rrule = effectiveRRule) }
 
         val afterJson = json.encodeToString(NodeStateSnapshot(node, reminder))
         val uId = "u_${UUID.randomUUID()}"
@@ -1306,8 +1346,125 @@ class Gateway(
             }
         }
 
-        val timeStr = if (dueAt != null) " (Due: ${dateResolver.format(dueAt)})" else ""
-        return ToolResult.Committed(IntentType.CREATE.name, nId, "Created: $title$timeStr", uId)
+        linkExtras(nId, extras, causeMsgId)
+
+        val timeStr = if (dueAt != null && status != "done") " (Due: ${dateResolver.format(dueAt)})" else ""
+        val verb = when {
+            status == "done" -> "Logged as done"
+            type == NodeTypes.PROJECT -> "New project"
+            type == NodeTypes.GOAL -> "New goal"
+            type == NodeTypes.COMMITMENT -> "Promise noted"
+            type == NodeTypes.PERSON -> "Remembered"
+            else -> "Created"
+        }
+        return ToolResult.Committed(IntentType.CREATE.name, nId, "$verb: $title$timeStr", uId)
+    }
+
+    /** What CREATE can carry beyond title and time (blueprint 13 §3.2). */
+    data class CreateExtras(
+        val status: String? = null,
+        val body: String? = null,
+        val partOf: String? = null,
+        val involves: List<String> = emptyList(),
+        val at: String? = null,
+        val source: String? = null,
+    )
+
+    private fun createExtras(args: Map<String, String>, vagueWhen: String?): CreateExtras {
+        val rawBody = (args["body"] ?: args["details"] ?: args["description"])?.trim()?.take(1_000)?.ifBlank { null }
+        val body = listOfNotNull(rawBody, vagueWhen?.takeIf { it.isNotBlank() }?.let { "When: $it" }).joinToString("\n").ifBlank { null }
+        val status = args["status"]?.trim()?.lowercase()?.let {
+            when (it) { "done", "completed", "finished", "past" -> "done"; "in_progress", "doing", "ongoing", "started" -> "in_progress"; else -> "active" }
+        }
+        return CreateExtras(
+            status = status,
+            body = body,
+            partOf = (args["part_of"] ?: args["parent"] ?: args["project"] ?: args["goal"])?.trim()?.take(200)?.ifBlank { null },
+            involves = (args["involves"] ?: args["people"] ?: args["with"]).orEmpty()
+                .split(',', ';', '&').map { it.trim().take(60) }.filter { it.isNotBlank() && it.lowercase() !in setOf("me", "i", "myself") }.distinct().take(6),
+            at = (args["at"] ?: args["place"])?.trim()?.take(80)?.ifBlank { null },
+            source = args["source"]?.trim()?.take(20)?.ifBlank { null },
+        )
+    }
+
+    /** Links a freshly made (or re-mentioned) item to its project, people and place. Never fails the save. */
+    private suspend fun linkExtras(nodeId: String, extras: CreateExtras, causeMsgId: String?) {
+        try {
+            extras.partOf?.let { ref ->
+                val parent = findNode(ref)
+                if (parent != null && parent.id != nodeId) addEdge(nodeId, parent.id, EdgeTypes.PART_OF, causeMsgId)
+            }
+            for (name in extras.involves) {
+                val person = findNode(name, NodeTypes.PERSON) ?: createContextNode(name, NodeTypes.PERSON, causeMsgId)
+                if (person != null && person.id != nodeId) addEdge(nodeId, person.id, EdgeTypes.INVOLVES, causeMsgId)
+            }
+            extras.at?.let { name ->
+                val place = findNode(name, NodeTypes.PLACE) ?: createContextNode(name, NodeTypes.PLACE, causeMsgId)
+                if (place != null && place.id != nodeId) addEdge(nodeId, place.id, EdgeTypes.AT, causeMsgId)
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+        }
+    }
+
+    /** By alias (n3) or by title, active items first; optionally only of [type]. */
+    private suspend fun findNode(ref: String, type: String? = null): Node? {
+        val id = resolveRef(ref.trim(), "n")
+        storage.getNode(id)?.takeIf { (type == null || it.type == type) && it.status !in CLOSED_FOR_LINKING }?.let { return it }
+        val byTitle = storage.findActiveNodesByTitle(ref.trim())
+        return byTitle.firstOrNull { type == null || it.type == type }
+    }
+
+    private suspend fun createContextNode(title: String, type: String, causeMsgId: String?): Node? {
+        val r = handleCreate(title.replaceFirstChar { it.uppercase() }, type, null, causeMsgId = causeMsgId)
+        return (r as? ToolResult.Committed)?.let { storage.getNode(it.targetId) }
+    }
+
+    /** One edge with its LINK event (undoable). Skips duplicates and cycles silently; returns the edge id or null. */
+    private suspend fun addEdge(srcId: String, dstId: String, type: String, causeMsgId: String?, reason: String? = null): String? {
+        if (srcId == dstId) return null
+        if (storage.getEdgesForSource(srcId, type).any { it.dstId == dstId && it.deletedAt == null }) return null
+        if (type == EdgeTypes.CONFLICTS_WITH && storage.getEdgesForSource(dstId, type).any { it.dstId == srcId && it.deletedAt == null }) return null
+        if (type in EdgeTypes.ACYCLIC && causesCycle(srcId, dstId, type = type)) return null
+        val now = clock.now()
+        val edgeId = "e_${UUID.randomUUID()}"
+        val attrs = reason?.take(200)?.let { json.encodeToString(mapOf("reason" to it)) }
+        val edge = Edge(id = edgeId, srcId = srcId, dstId = dstId, type = type, source = "chat", origin = "extracted",
+            sourceMsgIds = causeMsgId, attrs = attrs, createdAt = now, updatedAt = now)
+        val event = RawEvent("u_${UUID.randomUUID()}", "LINK", "edge", edgeId, afterJson = json.encodeToString(edge), tsUtc = now, causeMsgId = causeMsgId)
+        storage.createEdgeAndCommit(edge, event)
+        return edgeId
+    }
+
+    private suspend fun handleLinkItems(args: Map<String, String>, causeMsgId: String?): ToolResult {
+        val type = EdgeTypes.normalize(args["type"] ?: args["relation"]) ?: return ToolResult.Error("Unknown link type. Use one of: ${EdgeTypes.ALL.joinToString()}")
+        val srcRef = args["src"] ?: args["from"] ?: args["src_id"] ?: return ToolResult.Error("Missing src")
+        val dstRef = args["dst"] ?: args["to"] ?: args["dst_id"] ?: return ToolResult.Error("Missing dst")
+        val src = findNode(srcRef) ?: return ToolResult.NotFound("No open item matches '$srcRef'")
+        val dst = findNode(dstRef) ?: return ToolResult.NotFound("No open item matches '$dstRef'")
+        if (type == EdgeTypes.INVOLVES && dst.type != NodeTypes.PERSON) return ToolResult.Error("involves must point at a person")
+        if (type == EdgeTypes.AT && dst.type != NodeTypes.PLACE) return ToolResult.Error("at must point at a place")
+        if (src.id == dst.id) return ToolResult.Error("Cannot link an item to itself")
+        val before = storage.getEdgesForSource(src.id, type).any { it.dstId == dst.id }
+        if (before) return ToolResult.Data("Already linked: ${src.title} $type ${dst.title}")
+        if (type in EdgeTypes.ACYCLIC && causesCycle(src.id, dst.id, type = type)) return ToolResult.Error("That link would make a loop")
+        val edgeId = addEdge(src.id, dst.id, type, causeMsgId, args["reason"]) ?: return ToolResult.Error("Could not link those")
+        val opId = storage.getLatestEventForTarget("edge", edgeId)?.opId ?: ""
+        return ToolResult.Committed("LINK", edgeId, "Linked: ${src.title} ${type.replace('_', ' ')} ${dst.title}", opId)
+    }
+
+    /**
+     * Open items that hang off the item an undo would remove: its sub-tasks (part_of), things that
+     * wait on it (depends_on), and its follow-ups. The UI warns before removing it.
+     */
+    suspend fun undoImpact(token: String): List<Node> {
+        val event = storage.getEvent(token) ?: return emptyList()
+        if (event.targetType != "node" || event.opType != "CREATE") return emptyList()
+        val id = event.targetId
+        val incoming = storage.getEdgesForDestination(id).filter { it.deletedAt == null && it.type in setOf(EdgeTypes.PART_OF, EdgeTypes.DEPENDS_ON) }.map { it.srcId }
+        val followUps = storage.getEdgesForSource(id, EdgeTypes.FOLLOW_UP).filter { it.deletedAt == null }.map { it.dstId }
+        return (incoming + followUps).distinct().mapNotNull { storage.getNode(it) }
+            .filter { it.status in setOf("active", "in_progress", "paused") }
     }
 
     private suspend fun handleUpdate(args: Map<String, String>, causeMsgId: String?): ToolResult {
@@ -1711,7 +1868,7 @@ class Gateway(
 
                 storage.updateNodeAndCommit(newNode, event, deleteReminderId, newRem, consumeProposalId)
                 val receiptText = when {
-                    isRecurringHabit -> "Completed: ${newNode.title} (🔥 ${newNode.streakCurrent} streak)"
+                    isRecurringHabit -> "Completed: ${newNode.title} (${newNode.streakCurrent}-day streak)"
                     intent == IntentType.RESCHEDULE -> {
                         val dest = destinationTimeMillis ?: return ToolResult.Error("To when?")
                         "Rescheduled: ${newNode.title} to ${dateResolver.format(dest)}"
@@ -1789,16 +1946,18 @@ class Gateway(
         }
     }
 
-    private suspend fun handleUndo(token: String): ToolResult {
+    private suspend fun handleUndo(token: String, cascade: Boolean = false): ToolResult {
         if (storage.hasUndo(token)) return ToolResult.Error("Already undone")
         val event = storage.getEvent(token) ?: return ToolResult.Error("Undo token not found")
         if (event.undoOf != null || event.opType.startsWith("UNDO")) {
             return ToolResult.Error("Cannot undo an undo operation")
         }
 
-        // B16: Enforce 24-hour limit on Undo operations
-        if (clock.now() - event.tsUtc > 24 * 3600 * 1000L) {
-            return ToolResult.Error("Cannot undo changes older than 24 hours.")
+        // Every change card stays undoable (the old 24-hour wall is gone). Safety comes from the
+        // state check below and, for removals, the dependents warning shown before this runs.
+        if (cascade) {
+            // "Undo with what depends on it": cancel those first (each is its own undoable event).
+            for (dep in undoImpact(token)) handleUpdateNodeStatus(dep.id, "cancelled")
         }
 
         val afterJson = event.afterJson
@@ -1883,7 +2042,7 @@ class Gateway(
                 if (afterJson == null) return ToolResult.Error("No after_json found")
                 val undoEvent = RawEvent(newEventId, "UNDO_LINK", "edge", event.targetId, undoOf = token, beforeJson = afterJson, afterJson = null, tsUtc = clock.now())
                 storage.deleteEdgeAndCommit(event.targetId, undoEvent)
-                return ToolResult.Committed("UNDO", event.targetId, "Removed follow-up link", newEventId)
+                return ToolResult.Committed("UNDO", event.targetId, "Removed link", newEventId)
             }
             if (event.opType == "UNLINK") {
                 val beforeJson = event.beforeJson ?: return ToolResult.Error("No previous edge state to restore")
@@ -1891,7 +2050,7 @@ class Gateway(
                 val restoredEdge = edge.copy(deletedAt = null, updatedAt = clock.now())
                 val undoEvent = RawEvent(newEventId, "UNDO_UNLINK", "edge", event.targetId, undoOf = token, beforeJson = afterJson, afterJson = json.encodeToString(restoredEdge), tsUtc = clock.now())
                 storage.createEdgeAndCommit(restoredEdge, undoEvent)
-                return ToolResult.Committed("UNDO", event.targetId, "Restored follow-up link", newEventId)
+                return ToolResult.Committed("UNDO", event.targetId, "Restored link", newEventId)
             }
             return ToolResult.Error("Undo for this edge operation not supported")
         }
@@ -1909,9 +2068,14 @@ class Gateway(
             currentSnapshot.reminder != expectedAfterSnapshot.reminder
         }
 
-        if (currentSnapshot.node != expectedAfterSnapshot.node || reminderConflict) return ToolResult.Error("Node state has changed, cannot undo")
+        // Removing something you made is always allowed, even after later edits; restoring an
+        // older state over newer edits is not (it would silently throw those edits away).
+        if (event.opType != "CREATE" && (currentSnapshot.node != expectedAfterSnapshot.node || reminderConflict)) {
+            return ToolResult.Error("It changed after this, so it can't be put back. Edit it instead.")
+        }
 
         if (event.opType == "CREATE") {
+            if (currentNode.status == "cancelled") return ToolResult.Error("Already removed")
             val cancelledNode = currentNode.copy(status = "cancelled", closedAt = clock.now(), updatedAt = clock.now())
             val undoEvent = RawEvent(newEventId, "UNDO_CREATE", "node", currentNode.id, undoOf = token, beforeJson = afterJson, afterJson = json.encodeToString(NodeStateSnapshot(cancelledNode, null)), tsUtc = clock.now())
             val deleteRemId = currentReminder?.id ?: "r_${currentNode.id}"
@@ -2075,7 +2239,7 @@ class Gateway(
             val uId = "u_${UUID.randomUUID()}"
             val event = RawEvent(uId, "UPDATE_STATUS", "node", newNode.id, beforeJson = beforeJson, afterJson = afterJson, tsUtc = now)
             storage.updateNodeAndCommit(newNode, event, deleteReminderId = null, upsertReminder = nextRem)
-            return ToolResult.Committed("UPDATE_STATUS", newNode.id, "Completed: ${newNode.title} (🔥 ${newNode.streakCurrent} streak)", uId)
+            return ToolResult.Committed("UPDATE_STATUS", newNode.id, "Completed: ${newNode.title} (${newNode.streakCurrent}-day streak)", uId)
         }
 
         val closedAt = if (newStatus == "done" || newStatus == "archived" || newStatus == "cancelled") now else null
@@ -2182,7 +2346,7 @@ class Gateway(
         return ToolResult.Committed("UNLINK", resolvedEdgeId, "Removed follow-up link", uId)
     }
 
-    private suspend fun causesCycle(srcId: String, dstId: String, maxDepth: Int = 20): Boolean {
+    private suspend fun causesCycle(srcId: String, dstId: String, maxDepth: Int = 20, type: String = EdgeTypes.FOLLOW_UP): Boolean {
         // If dstId can reach srcId along active follow_up edges, adding srcId -> dstId creates a cycle.
         val visited = mutableSetOf<String>()
         val queue = ArrayDeque<Pair<String, Int>>()
@@ -2194,7 +2358,7 @@ class Gateway(
             if (current == srcId) return true
             if (depth >= maxDepth) continue
 
-            val outgoing = storage.getEdgesForSource(current, EdgeTypes.FOLLOW_UP)
+            val outgoing = storage.getEdgesForSource(current, type)
             for (edge in outgoing) {
                 if (edge.dstId == srcId) return true
                 if (visited.add(edge.dstId)) {
@@ -2206,10 +2370,23 @@ class Gateway(
     }
 
     companion object {
+        /** Tool errors the chat loop treats as fixable by the model rather than shown to the user. */
+        const val MISSING_WEB_QUERY = "Missing query for web search"
+        const val DUPLICATE_CALL = "Duplicate tool call ignored"
+
+        /** Names models use for a search string; the first non-blank one wins. */
+        private val QUERY_KEYS = listOf("query", "q", "search_query", "search", "query_text", "keywords", "term", "text", "question", "prompt")
+
+        internal fun queryArg(args: Map<String, String>): String =
+            QUERY_KEYS.firstNotNullOfOrNull { k -> args[k]?.trim()?.trim('"')?.takeIf { it.isNotBlank() } } ?: ""
+
         val MUTATING_TOOLS = setOf(
             "propose_change", "confirm_change", "undo", "soul_propose", "schedule_agent_wakeup",
-            "upsert_topic_note", "link_note_reference", "keep_stale", "cancel_stale", "add_follow_up", "remove_follow_up", "schedule_reminder"
+            "upsert_topic_note", "link_note_reference", "keep_stale", "cancel_stale", "add_follow_up", "remove_follow_up", "schedule_reminder", "link_items"
         )
+
+        /** Closed items a new link must not attach to by alias. */
+        private val CLOSED_FOR_LINKING = setOf("cancelled", "archived", "superseded", "expired")
 
         const val DEDUPE_TIME_WINDOW_MS = 2 * 60 * 60 * 1000L // 2 hours
 

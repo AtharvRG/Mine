@@ -4,6 +4,8 @@
 
 package com.anchor.core.agent
 
+import com.anchor.core.ui.MessageOrigin
+
 import com.anchor.core.models.AgentWakeup
 import com.anchor.core.storage.Storage
 import kotlinx.serialization.json.Json
@@ -16,7 +18,11 @@ data class WakeupEvaluationResult(
     val shouldNotify: Boolean,
     val notificationText: String?,
     val actionTaken: String,
-    val snoozeUntilMs: Long? = null
+    val snoozeUntilMs: Long? = null,
+    /** Why Mine is writing (MessageOrigin.SUB_*), for the title over the chat message. */
+    val originSub: String? = null,
+    /** A short line naming what the user asked to be followed up on. */
+    val originReason: String? = null,
 )
 
 object AgentWakeupEvaluator {
@@ -61,12 +67,15 @@ object AgentWakeupEvaluator {
             val anchorPhase = jsonElement?.get("phase")?.let { (it as? JsonPrimitive)?.content }
                 ?: if (wakeup.reason.contains("morning", ignoreCase = true)) "morning"
                 else if (wakeup.reason.contains("evening", ignoreCase = true)) "evening"
+                else if (wakeup.reason.contains("night", ignoreCase = true)) "night"
                 else "midday"
 
             val messageText = when (anchorPhase) {
-                "morning" -> "Good morning! Here is what's on your agenda today."
-                "evening" -> "Evening wrap-up: ready to review today's achievements?"
-                else -> "Midday check-in: how is your day progressing?"
+                // The morning line used to promise an agenda and list nothing; it now lists it.
+                "morning" -> morningBriefing(storage, now, dayRule)
+                "evening" -> "Evening wrap-up. Want to look back at today and park anything for tomorrow?"
+                "night" -> "Winding down. Anything on your mind to note before tomorrow?"
+                else -> "Midday check-in. How's the day going so far?"
             }
             val candidate = com.anchor.core.models.NudgeCandidate(
                 triggerType = "day_anchor_$anchorPhase",
@@ -86,7 +95,13 @@ object AgentWakeupEvaluator {
                     wakeupId = wakeup.id,
                     shouldNotify = true,
                     notificationText = messageText,
-                    actionTaken = "notified_day_anchor"
+                    actionTaken = "notified_day_anchor",
+                    originSub = when (anchorPhase) {
+                        "morning" -> MessageOrigin.SUB_MORNING
+                        "evening" -> MessageOrigin.SUB_EVENING
+                        "night" -> MessageOrigin.SUB_NIGHT
+                        else -> MessageOrigin.SUB_MIDDAY
+                    },
                 )
             } else {
                 val reason = (gate as? com.anchor.core.models.GateResult.Held)?.reason ?: "held"
@@ -110,7 +125,8 @@ object AgentWakeupEvaluator {
                     wakeupId = wakeup.id,
                     shouldNotify = true,
                     notificationText = greeting,
-                    actionTaken = "notified"
+                    actionTaken = "notified",
+                    originSub = MessageOrigin.SUB_WALK,
                 )
             } else {
                 val walkStart = startedAt ?: wakeup.createdAt
@@ -160,11 +176,36 @@ object AgentWakeupEvaluator {
         }
 
         val message = messageIfNotDone ?: wakeup.reason.ifBlank { "Checking in on your plans." }
+        val sub = when {
+            wakeupType == "DEFERRED_CHECKIN" -> MessageOrigin.SUB_DEFERRED
+            wakeupType == "BREAK_TIMER" -> MessageOrigin.SUB_BREAK
+            targetNodeId != null -> MessageOrigin.SUB_TASK_CHECK
+            else -> MessageOrigin.SUB_FOLLOW_UP
+        }
         return WakeupEvaluationResult(
             wakeupId = wakeup.id,
             shouldNotify = true,
             notificationText = message,
-            actionTaken = "notified"
+            actionTaken = "notified",
+            originSub = sub,
+            originReason = if (sub == MessageOrigin.SUB_FOLLOW_UP && messageIfNotDone != null) wakeup.reason.take(80).ifBlank { null } else null,
         )
+    }
+
+    /** "Good morning. On today: ..." with up to four of today's timed items, or a gentle opener. */
+    private suspend fun morningBriefing(storage: Storage, now: Long, rule: com.anchor.core.models.DayRule): String {
+        val start = com.anchor.core.time.DayRollover.getLogicalDayStart(now, rule)
+        val due = runCatching { storage.getNodesDueBetween(start, start + 24L * 3600_000L, 6) }.getOrDefault(emptyList())
+            .filter { it.status == "active" || it.status == "in_progress" }
+            .sortedBy { it.dueAt ?: Long.MAX_VALUE }
+            .take(4)
+        if (due.isEmpty()) return "Good morning. Nothing is booked for today yet. What's the one thing you want to get done?"
+        val zone = runCatching { java.time.ZoneId.of(rule.tzId) }.getOrDefault(java.time.ZoneId.systemDefault())
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.getDefault())
+        val lines = due.joinToString("\n") { n ->
+            val t = n.dueAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).format(fmt) }
+            "- ${n.title.take(80)}${t?.let { " at $it" } ?: ""}"
+        }
+        return "Good morning. On today:\n$lines"
     }
 }

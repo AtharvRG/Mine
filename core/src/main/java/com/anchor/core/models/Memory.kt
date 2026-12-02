@@ -30,8 +30,35 @@ data class Node(
     val dueHistoryJson: String? = null,
     val slipCount: Int = 0,
     val contextTrigger: String? = null,
-    val fallbackFireAt: Long? = null
+    val fallbackFireAt: Long? = null,
+    /** Free text about the item: what the project is, what was said about it. Columns existed; the model never used them. */
+    val body: String? = null,
+    /** Where it came from: chat | worker | remember | ambient | notification | onboarding | user_manual. */
+    val source: String? = null
 )
+
+/** Node types the AI may create. Strings, so new ones need no migration (blueprint 13 §3.1). */
+object NodeTypes {
+    const val TASK = "task"; const val EVENT = "event"; const val NOTE = "note"; const val HABIT = "habit"
+    const val PROJECT = "project"; const val GOAL = "goal"; const val COMMITMENT = "commitment"
+    const val PERSON = "person"; const val PLACE = "place"
+    val ALL = listOf(TASK, EVENT, NOTE, HABIT, PROJECT, GOAL, COMMITMENT, PERSON, PLACE)
+    /** Types that are about the user's life rather than a to-do: never get reminders by default. */
+    val CONTEXT_ONLY = setOf(PERSON, PLACE, NOTE)
+    fun normalize(raw: String?): String {
+        val t = raw?.trim()?.lowercase()?.removeSuffix("s") ?: return TASK
+        return when (t) {
+            in ALL -> t
+            "promise" -> COMMITMENT
+            "exam", "test", "interview", "meeting", "appointment", "deadline" -> EVENT
+            "plan", "idea", "fact" -> NOTE
+            "people", "contact", "friend" -> PERSON
+            "routine" -> HABIT
+            "ambition", "aim" -> GOAL
+            else -> TASK
+        }
+    }
+}
 
 @Serializable
 data class TopicNote(
@@ -95,6 +122,39 @@ data class RegisteredAlarm(
 
 object EdgeTypes {
     const val FOLLOW_UP = "follow_up"
+    // Blueprint 13 §3.6. Direction: from -> to, as described.
+    const val PART_OF = "part_of"            // child -> parent (sub-task -> project/goal)
+    const val DEPENDS_ON = "depends_on"      // dependent -> prerequisite
+    const val SUPPORTS = "supports"          // helps the target succeed
+    const val CONFLICTS_WITH = "conflicts_with" // symmetric collision
+    const val ELEVATES = "elevates"          // raises the target's urgency
+    const val NEGATES = "negates"            // makes the target moot (proposes cancelling, never auto)
+    const val SUPERSEDES = "supersedes"      // new -> old
+    const val INVOLVES = "involves"          // item -> person
+    const val AT = "at"                      // item -> place
+    const val RELATES_TO = "relates_to"      // weak, retrieval only
+
+    val ALL = listOf(FOLLOW_UP, PART_OF, DEPENDS_ON, SUPPORTS, CONFLICTS_WITH, ELEVATES, NEGATES, SUPERSEDES, INVOLVES, AT, RELATES_TO)
+    /** Edges whose source can't sensibly exist without the target: undoing the target warns about them. */
+    val STRUCTURAL = setOf(PART_OF, DEPENDS_ON, FOLLOW_UP, SUPERSEDES)
+    /** Edges that must not form cycles. */
+    val ACYCLIC = setOf(FOLLOW_UP, PART_OF, DEPENDS_ON, SUPERSEDES)
+
+    fun normalize(raw: String?): String? {
+        val t = raw?.trim()?.lowercase()?.replace(' ', '_')?.replace('-', '_') ?: return null
+        return when (t) {
+            in ALL -> t
+            "parent", "subtask_of", "belongs_to", "child_of" -> PART_OF
+            "blocked_by", "requires", "needs" -> DEPENDS_ON
+            "contradicts", "conflicts", "clashes_with" -> CONFLICTS_WITH
+            "helps", "supports_goal" -> SUPPORTS
+            "replaces" -> SUPERSEDES
+            "with", "about_person", "mentions" -> INVOLVES
+            "located_at", "place" -> AT
+            "related", "related_to" -> RELATES_TO
+            else -> null
+        }
+    }
 }
 
 @Serializable
@@ -136,7 +196,9 @@ data class ChatMessage(
     val dayKey: String? = null,
     val tsUtc: Long = 0L,
     /** `raw_message.attrs`: reply reference and proactive kind (see MessageAttrs). */
-    val attrs: String? = null
+    val attrs: String? = null,
+    /** The message this one answers (`raw_message.client_msg_id`), when stored with one. */
+    val causeMsgId: String? = null,
 )
 
 @Serializable

@@ -20,7 +20,67 @@ object ModelCatalog {
         data class HuggingFace(val repo: String, val revision: String = "main", val include: List<String>, val rename: Map<String, String> = emptyMap()) : Source
         /** One file at a fixed URL with a pinned checksum. */
         data class Direct(val url: String, val sha256: String, val sizeBytes: Long, val fileName: String) : Source
+
+        /**
+         * One file chosen from a Hugging Face repo at download time, because its file names change
+         * between uploads. Candidates end with [extension] and are at most [maxBytes]; files built
+         * for one chip (NPU builds) are skipped. The first [prefer] pattern a name contains wins
+         * (earlier is better); ties go to the smaller file. The pick is saved as [saveAs].
+         */
+        /**
+         * Files listed by a JSON manifest at [baseUrl] + [manifest]: its `files` object maps each
+         * file name to `{sha256, bytes}`, and every listed file is checked against it. [optional]
+         * files are fetched when present (no checksum; a 404 is fine).
+         */
+        data class Manifest(val baseUrl: String, val manifest: String, val optional: List<String> = emptyList()) : Source
+
+        data class HuggingFacePick(
+            val repo: String,
+            val revision: String = "main",
+            val extension: String = ".litertlm",
+            val maxBytes: Long,
+            val prefer: List<String> = LLM_PREFERENCE,
+            val saveAs: String = LLM_FILE,
+        ) : Source
     }
+
+    /** A file in a repo listing, as the picker sees it. */
+    data class RepoFile(val path: String, val size: Long)
+
+    /** Chip-specific builds (Qualcomm/MediaTek/Tensor NPUs, web) that won't run on an ordinary CPU/GPU. */
+    private val CHIP_SPECIFIC = Regex("""(?i)(_sm\d{4}|_mt\d{4}|qualcomm|mediatek|_npu|_tpu|tensor_g\d|_web\b|_web\.)""")
+
+    /**
+     * Chooses the file to download for [src] from a repo listing, or null when nothing fits.
+     * Pure, so it is tested without the network.
+     */
+    fun pick(src: Source.HuggingFacePick, files: List<RepoFile>): RepoFile? {
+        val ext = src.extension.lowercase()
+        val candidates = files.filter { f ->
+            val name = f.path.substringAfterLast('/')
+            name.lowercase().endsWith(ext) && f.size in 1..src.maxBytes && !CHIP_SPECIFIC.containsMatchIn(name)
+        }
+        if (candidates.isEmpty()) return null
+        fun rank(f: RepoFile): Int {
+            val name = f.path.substringAfterLast('/').lowercase()
+            val i = src.prefer.indexOfFirst { name.contains(it.lowercase()) }
+            return if (i < 0) src.prefer.size else i
+        }
+        return candidates.minWith(compareBy<RepoFile>({ rank(it) }, { it.size }, { it.path }))
+    }
+
+    /** How Mine talks to a local chat model. */
+    enum class LlmFamily { QWEN_CHATML, DEEPSEEK_R1, PHI4, GEMMA }
+
+    data class LlmSpec(
+        val family: LlmFamily,
+        /** The KV-cache size the picked build was exported with (`ekv4096` = 4096 tokens). */
+        val contextTokens: Int = 4096,
+        /** Below this much RAM the model may be closed by Android mid-reply. */
+        val recommendedRamGb: Int,
+        /** True when the model writes `<think>…</think>` before its answer. */
+        val thinks: Boolean = false,
+    )
 
     enum class Pooling { CLS, MEAN }
     enum class TokenizerKind { WORDPIECE, BYTE_BPE }
@@ -51,10 +111,15 @@ object ModelCatalog {
         val embed: EmbedSpec? = null,
         /** Shown in the app wherever this model's output is used, when its licence asks for it. */
         val attribution: String? = null,
+        /** Where [attribution] links to. */
+        val attributionUrl: String? = null,
         /** False when Mine can't run this model on Android yet: listed so the user knows why. */
         val runnable: Boolean = true,
         val note: String? = null,
         val recommended: Boolean = false,
+        val llm: LlmSpec? = null,
+        /** Shown instead of the download button when [runnable] is false. */
+        val unavailableLabel: String = "Can't run on Android yet",
     )
 
     // ---- speech --------------------------------------------------------------------------------
@@ -139,18 +204,24 @@ object ModelCatalog {
 
     val TTS_UNDERDOG_WOOF = Entry(
         id = "tts-underdog-woof", kind = ModelAssetKind.TTS, name = "Underdog Woof",
-        summary = "40.6 MB English voice model (Juno and Mira).",
-        approxBytes = 40_595_426, license = "Underdog Non-Commercial 1.0",
+        summary = "Expressive English voices, Juno and Mira. Runs on the phone, about 45 MB.",
+        approxBytes = 45_000_000, license = "Underdog Non-Commercial 1.0",
         licenseUrl = "https://huggingface.co/ConwayResearch/Underdog-Woof",
         installDir = "tts/woof",
-        source = Source.HuggingFace("ConwayResearch/Underdog-Woof", include = listOf("woof_int8.npz", "LICENSE", "NOTICE")),
-        requiredFiles = listOf("woof_int8.npz"),
+        // Converted to ONNX with woof-export/export_woof_onnx.py and hosted with its LICENSE, NOTICE and CHANGES.md.
+        source = Source.Manifest(
+            baseUrl = "https://github.com/AtharvRG/woof/raw/main/",
+            manifest = "woof_config.json",
+            optional = listOf("respell.tsv", "LICENSE", "NOTICE", "CHANGES.md"),
+        ),
+        requiredFiles = listOf("woof_config.json", "woof_prefix.onnx", "woof_step.onnx", "woof_decoder.onnx"),
         attribution = "Voice by Underdog Woof",
-        runnable = false,
-        note = "Woof ships as NumPy weights with its own Python runtime. It isn't an ONNX model, so sherpa-onnx can't run it, " +
-            "and there is no Android runtime for it yet. Free for personal use with the credit \"Voice by Underdog Woof\"; " +
-            "commercial use needs a licence from Underdog.",
+        attributionUrl = "https://underdog.ai",
+        note = "Free for personal, non-commercial use with the credit \"Voice by Underdog Woof\". Commercial use needs a licence from Underdog.",
     )
+
+    /** Which Woof voice speaks ("juno" or "mira"). */
+    const val KEY_WOOF_VOICE = "voice.tts.woof_voice"
 
     // ---- embeddings (search memory) ----------------------------------------------------------------
 
@@ -214,10 +285,91 @@ object ModelCatalog {
         ),
     )
 
+    // ---- on-device chat (last backup, LiteRT-LM) ---------------------------------------------------
+
+    /** Preferred builds, best first: int8 with the 4096-token cache, then the 1280 one, then any int8. */
+    val LLM_PREFERENCE = listOf("q8_ekv4096", "q8_ekv1280", "q8")
+    /** Every on-device chat model is saved under this name, whatever the repo called it. */
+    const val LLM_FILE = "model.litertlm"
+
+    val LLM_QWEN_1_5B = Entry(
+        id = "llm-qwen2.5-1.5b", kind = ModelAssetKind.LLM, name = "Qwen2.5 1.5B Instruct",
+        summary = "The best all-round backup for this phone: quick, follows instructions, about 1.6 GB.",
+        approxBytes = 1_600_000_000, license = "Apache-2.0", licenseUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct/blob/main/LICENSE",
+        installDir = "llm/qwen2.5-1.5b",
+        source = Source.HuggingFacePick("litert-community/Qwen2.5-1.5B-Instruct", maxBytes = 2_200_000_000),
+        requiredFiles = listOf(LLM_FILE),
+        llm = LlmSpec(LlmFamily.QWEN_CHATML, recommendedRamGb = 6),
+        recommended = true,
+    )
+
+    val LLM_DEEPSEEK_R1_1_5B = Entry(
+        id = "llm-deepseek-r1-qwen-1.5b", kind = ModelAssetKind.LLM, name = "DeepSeek R1 Distill (Qwen 1.5B)",
+        summary = "Thinks before it answers: better at reasoning, slower to reply. About 1.8 GB.",
+        approxBytes = 1_830_000_000, license = "MIT", licenseUrl = "https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B",
+        installDir = "llm/deepseek-r1-1.5b",
+        source = Source.HuggingFacePick("litert-community/DeepSeek-R1-Distill-Qwen-1.5B", maxBytes = 2_500_000_000),
+        requiredFiles = listOf(LLM_FILE),
+        llm = LlmSpec(LlmFamily.DEEPSEEK_R1, recommendedRamGb = 6, thinks = true),
+    )
+
+    val LLM_PHI4_MINI = Entry(
+        id = "llm-phi-4-mini", kind = ModelAssetKind.LLM, name = "Phi-4 mini instruct",
+        summary = "The smartest one here, and much the biggest.",
+        approxBytes = 3_910_000_000, license = "MIT", licenseUrl = "https://huggingface.co/microsoft/Phi-4-mini-instruct",
+        installDir = "llm/phi-4-mini",
+        source = Source.HuggingFacePick("litert-community/Phi-4-mini-instruct", maxBytes = 4_500_000_000),
+        requiredFiles = listOf(LLM_FILE),
+        llm = LlmSpec(LlmFamily.PHI4, recommendedRamGb = 12),
+        note = "About 4 GB to download and store. On an 8 GB phone it is slow, and Android may close it mid-reply when other apps are open.",
+    )
+
+    val LLM_QWEN_0_5B = Entry(
+        id = "llm-qwen2.5-0.5b", kind = ModelAssetKind.LLM, name = "Qwen2.5 0.5B Instruct",
+        summary = "Tiny and fast (about 550 MB), but simple answers only.",
+        approxBytes = 550_000_000, license = "Apache-2.0", licenseUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct",
+        installDir = "llm/qwen2.5-0.5b",
+        source = Source.HuggingFacePick("litert-community/Qwen2.5-0.5B-Instruct", maxBytes = 1_000_000_000),
+        requiredFiles = listOf(LLM_FILE),
+        llm = LlmSpec(LlmFamily.QWEN_CHATML, recommendedRamGb = 4),
+        runnable = false,
+        unavailableLabel = "No LiteRT-LM build yet",
+        note = "Its repository only has .task and .tflite files so far, and Mine's on-device runtime needs a .litertlm file. " +
+            "It will be offered here once one is published.",
+    )
+
+    val LLM_GEMMA = Entry(
+        id = "llm-gemma3-1b", kind = ModelAssetKind.LLM, name = "Gemma 3 1B",
+        summary = "Google's small model.",
+        approxBytes = 600_000_000, license = "Gemma Terms of Use", licenseUrl = "https://ai.google.dev/gemma/terms",
+        installDir = "llm/gemma3-1b",
+        source = Source.HuggingFacePick("litert-community/Gemma3-1B-IT", maxBytes = 1_500_000_000),
+        requiredFiles = listOf(LLM_FILE),
+        llm = LlmSpec(LlmFamily.GEMMA, recommendedRamGb = 4),
+        runnable = false,
+        unavailableLabel = "Needs a Hugging Face sign-in",
+        note = "Gemma is gated: Hugging Face only gives the file to a signed-in account that accepted Google's terms, " +
+            "and Mine doesn't sign in to Hugging Face. A model copied by hand to files/models/gemma-2b-it.litertlm is still used.",
+    )
+
+    val LLM_GRANITE = Entry(
+        id = "llm-granite", kind = ModelAssetKind.LLM, name = "IBM Granite",
+        summary = "IBM's small instruct models.",
+        approxBytes = 0, license = "Apache-2.0", licenseUrl = "https://huggingface.co/ibm-granite",
+        installDir = "llm/granite",
+        source = Source.HuggingFacePick("ibm-granite/granite-3.3-2b-instruct", maxBytes = 1),
+        requiredFiles = listOf(LLM_FILE),
+        llm = LlmSpec(LlmFamily.QWEN_CHATML, recommendedRamGb = 6),
+        runnable = false,
+        unavailableLabel = "No LiteRT-LM build",
+        note = "There is no LiteRT-LM (.litertlm) build of Granite, so Mine can't run it on the phone.",
+    )
+
     val ALL: List<Entry> = listOf(
         SILERO_VAD, SPEAKER_CAMPPLUS, STT_ZIPFORMER_EN,
         TTS_KITTEN, TTS_KOKORO, TTS_UNDERDOG_WOOF,
         EMBED_GRANITE_SMALL_R2, EMBED_GRANITE_R2, EMBED_MINILM, EMBED_BGE_SMALL,
+        LLM_QWEN_1_5B, LLM_DEEPSEEK_R1_1_5B, LLM_PHI4_MINI, LLM_QWEN_0_5B, LLM_GEMMA, LLM_GRANITE,
     )
 
     fun byId(id: String): Entry? = ALL.firstOrNull { it.id == id }
@@ -225,6 +377,8 @@ object ModelCatalog {
     /** Settings: which embedder and which TTS engine are active. */
     const val KEY_ACTIVE_EMBEDDER = "ui.models.embedder"
     const val KEY_ACTIVE_TTS = "voice.tts.engine"
+    /** Which on-device chat model the backup uses (a catalog id; empty = none). */
+    const val KEY_ACTIVE_LLM = "provider.ondevice.model"
     /** "1" = downloads may use mobile data (default: Wi-Fi only, blueprint 60 §5). */
     const val KEY_ALLOW_MOBILE_DATA = "voice.models.mobile_data"
 

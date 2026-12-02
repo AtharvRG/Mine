@@ -23,10 +23,19 @@ class ReceiptFormatter(private val dateResolver: DateResolver) {
                             val snapshot = event.afterJson?.let { json.decodeFromString<NodeStateSnapshot>(it) }
                             val node = snapshot?.node
                             if (node != null) {
-                                if (node.dueAt != null) {
-                                    "Created: ${node.title} (${dateResolver.format(node.dueAt)})"
+                                val verb = when {
+                                    node.status == "done" -> "Logged as done"
+                                    node.type == "project" -> "New project"
+                                    node.type == "goal" -> "New goal"
+                                    node.type == "commitment" -> "Promise noted"
+                                    node.type == "person" -> "Remembered"
+                                    node.type == "place" -> "Remembered place"
+                                    else -> "Created"
+                                }
+                                if (node.dueAt != null && node.status != "done") {
+                                    "$verb: ${node.title} (${dateResolver.format(node.dueAt)})"
                                 } else {
-                                    "Created: ${node.title}"
+                                    "$verb: ${node.title}"
                                 }
                             } else {
                                 "Created: ${event.targetId}"
@@ -147,13 +156,13 @@ class ReceiptFormatter(private val dateResolver: DateResolver) {
                         "Rejected: ${event.targetId}"
                     }
                 }
-                "LINK" -> "Linked follow-up"
-                "UNLINK" -> "Removed follow-up link"
+                "LINK" -> "Linked"
+                "UNLINK" -> "Removed link"
                 "UPDATE_STATUS" -> {
                     val snapshot = (event.afterJson ?: event.beforeJson)?.let { json.decodeFromString<NodeStateSnapshot>(it) }
                     val node = snapshot?.node
                     if (node != null) {
-                        if (node.status == "done") "Completed: ${node.title}${if (node.streakCurrent > 0) " (🔥 ${node.streakCurrent} streak)" else ""}"
+                        if (node.status == "done") "Completed: ${node.title}${if (node.streakCurrent > 0) " (${node.streakCurrent}-day streak)" else ""}"
                         else "Status: ${node.title} -> ${node.status}"
                     } else {
                         "Status updated: ${event.targetId}"

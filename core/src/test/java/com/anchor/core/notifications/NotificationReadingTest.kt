@@ -148,7 +148,7 @@ class NotificationReadingTest {
     }
 
     @Test fun groupMessage_namesSenderAndGroup() {
-        val n = wa("who's bringing cake?", sender = "Mom").copy(conversationTitle = "Family 🏡", isGroupConversation = true)
+        val n = wa("who's bringing cake?", sender = "Mom").copy(conversationTitle = "Family \uD83C\uDFE1", isGroupConversation = true)
         assertEquals("Mom in Family: who's bringing cake?", NotificationSpeech.compose(n, ContentLevel.FULL, false))
     }
 
@@ -168,10 +168,10 @@ class NotificationReadingTest {
     }
 
     @Test fun bodies_dropLinksEmojiAndLongNumbers_keepOtherScripts() {
-        val n = wa("देखो 😂😂 https://x.co/abc call 9876543210 now!!!")
+        val n = wa("देखो \uD83D\uDE02\uD83D\uDE02 https://x.co/abc call 9876543210 now!!!")
         val s = NotificationSpeech.compose(n, ContentLevel.FULL, false)
         assertTrue(s, s.contains("देखो"))
-        assertFalse(s, s.contains("😂"))
+        assertFalse(s, s.contains("\uD83D\uDE02"))
         assertFalse(s, s.contains("http"))
         assertFalse(s, s.contains("9876543210"))
         assertTrue(s, s.contains("a link"))

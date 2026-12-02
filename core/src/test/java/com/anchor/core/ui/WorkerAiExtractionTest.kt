@@ -121,7 +121,7 @@ class WorkerAiExtractionTest {
         var workerAiChatCalled = false
         val workerAiTransport = object : HttpTransport {
             override suspend fun postStream(target: Target, body: String): Flow<String> = flow {
-                if (body.contains("Worker AI")) {
+                if (body.contains("memory keeper")) {
                     workerAiChatCalled = true
                     emit("""data: {"choices":[{"delta":{"content":"{\"reply\":\"\",\"calls\":[{\"tool\":\"upsert_topic_note\",\"args\":{\"topic\":\"Python Presentation Ideas\",\"bullets\":[\"Introduce asyncio patterns\",\"Benchmark JIT compiler\",\"Live coding demo\"]}}]}"}}]}""")
                 } else {

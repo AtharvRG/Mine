@@ -98,7 +98,7 @@ internal class CompanionActions(
         }
         is UiAction.SetPref -> {
             val key = a.key.trim()
-            if (PREF_PREFIXES.none { key.startsWith(it) } || key.length > 64) ActionResultDraft("Unknown setting", isError = true)
+            if (PREF_PREFIXES.none { key.startsWith(it) } || key.length > 128) ActionResultDraft("Unknown setting", isError = true)
             else {
                 // 2 KB: room for ten API keys (one per line) under ambient.stt.nim_keys.
                 storage.saveSetting(key, a.value.take(2048))
@@ -285,7 +285,9 @@ internal class CompanionActions(
         const val KEY_LANGUAGES = "user.languages"
         const val KEY_BREAK_UNTIL = "break.until_ms"
         const val KEY_NUDGES_PAUSED = "nudge.paused_until_ms"
-        val PREF_PREFIXES = listOf("ui.", "voice.", "chat.", "consent.", "ambient.", "profile.")
+        // Phase 8: the on-device model choice and per-model reasoning were rejected as "Unknown
+        // setting". Only these two provider.* families are writable here; keys and endpoints are not.
+        val PREF_PREFIXES = listOf("ui.", "voice.", "chat.", "consent.", "ambient.", "profile.", "provider.ondevice.model", "provider.reasoning.")
     }
 }
 

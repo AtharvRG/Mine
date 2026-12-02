@@ -150,7 +150,7 @@ class SafeWebSearchSecurityTest {
         )
         val result = gateway.executeTool(call)
         assertTrue(result is ToolResult.Error)
-        assertEquals("Web search is disabled. Enable the globe toggle 🌐 to search the web.", (result as ToolResult.Error).reason)
+        assertEquals("Web search is off. Turn on the globe toggle to let Mine search the web.", (result as ToolResult.Error).reason)
         assertNull(fakeEngine.lastSearchQuery)
     }
 

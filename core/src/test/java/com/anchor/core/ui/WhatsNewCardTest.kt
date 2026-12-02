@@ -87,10 +87,11 @@ class WhatsNewCardTest {
             dateResolver = dateResolver
         )
 
-        // Must insert the What's New message
+        // Phase 3: what's new never goes into the chat; Settings shows a changelog dot instead.
         val messages = storage.getRecentMessages(20)
         val whatsNewMsg = messages.find { it.content?.contains("Welcome to Mine v1.1") == true }
-        assertNotNull("Controller must display What's New card on upgrade to v1.1", whatsNewMsg)
+        assertEquals("What's new must not be posted into the chat", null, whatsNewMsg)
+        assertEquals("1", storage.getSetting("ui.changelog_unseen"))
 
         // Version notified setting must be updated to 1.1.0
         assertEquals("1.1.0", storage.getSetting(WhatsNewCatalog.SETTING_VERSION_NOTIFIED))

@@ -207,7 +207,7 @@ class QuoteManager(
 
             val target = Target(ep, key, 50, model = mod, limiterKey = "bg:$key")
             val builder = StringBuilder()
-            orchestrator.chat(listOf(target), body)
+            orchestrator.chat(listOf(target), body, job = "quote")
                 .catch { e ->
                     if (e is CancellationException) throw e
                 }

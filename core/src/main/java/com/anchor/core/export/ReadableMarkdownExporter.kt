@@ -26,7 +26,7 @@ class ReadableMarkdownExporter(
     suspend fun writeMarkdownTo(writer: java.io.Writer) {
         // 1. Loud plain-text security warning header
         writer.write("# Mine Data Export (Human-Readable Markdown)\n\n")
-        writer.write("> ⚠️ **WARNING: UNENCRYPTED PLAIN TEXT EXPORT**\n")
+        writer.write("> **WARNING: UNENCRYPTED PLAIN TEXT EXPORT**\n")
         writer.write("> This file contains your unencrypted notes, tasks, habits, soul facts, and conversation history.\n")
         writer.write("> Anyone with access to this file can read your personal data.\n")
         writer.write("> This export is intended for human reading and archiving ONLY. It cannot be re-imported into Mine.\n\n")
@@ -73,7 +73,7 @@ class ReadableMarkdownExporter(
             writer.write("_No living topic notes._\n\n")
         } else {
             for (note in topicNotes) {
-                writer.write("### ${note.topic}${if (note.pinned) " 📌" else ""}\n\n")
+                writer.write("### ${note.topic}${if (note.pinned) " (pinned)" else ""}\n\n")
                 if (note.content.isNotBlank()) {
                     writer.write("${note.content}\n\n")
                 } else {

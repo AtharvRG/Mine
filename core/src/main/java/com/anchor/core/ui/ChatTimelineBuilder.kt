@@ -22,7 +22,8 @@ object ChatTimelineBuilder {
         val items = mutableListOf<ChatItem>()
         var lastDayKey: String? = null
 
-        for (msg in messages) {
+        // An edited message (and its new reply) sits where the original was.
+        for (msg in ChatEdits.arrange(messages, emptySet())) {
             if (msg.dayKey != null && msg.dayKey != lastDayKey) {
                 items.add(ChatItem.DayHeader(msg.dayKey, msg.tsUtc))
                 lastDayKey = msg.dayKey
@@ -38,7 +39,7 @@ object ChatTimelineBuilder {
                         val live = messages.firstOrNull { it.id == r.id }
                         if (live != null) r.copy(preview = live.content?.take(MessageAttrs.PREVIEW_CHARS) ?: "This message was removed.") else r
                     }
-                    items.add(ChatItem.Message(msg.id, msg.role, msg.content, msg.tsUtc, reply, attrs.kind))
+                    items.add(ChatItem.Message(msg.id, msg.role, msg.content, msg.tsUtc, reply, attrs.kind, msg.dayKey, attrs))
                 }
             }
             // Receipts caused by this message render directly under it.

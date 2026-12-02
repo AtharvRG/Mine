@@ -28,6 +28,10 @@ sealed interface ChatItem {
         val replyTo: ReplyRef? = null,
         /** "proactive" when Mine started it, "reminder" for a fired reminder; null for a turn. */
         val kind: String? = null,
+        /** The logical day the message belongs to (see DayRollover); null while not yet stored. */
+        val dayKey: String? = null,
+        /** Everything stored in attrs: origin, how it arrived, what it replaced. */
+        val attrs: MessageAttrs.Parsed? = null,
     ) : ChatItem
     data class SystemEvent(val text: String, override val tsUtc: Long) : ChatItem
     data class ReceiptItem(val receipt: ReceiptState) : ChatItem {
