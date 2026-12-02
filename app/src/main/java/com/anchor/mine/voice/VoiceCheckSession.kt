@@ -9,6 +9,7 @@ import com.anchor.core.ambient.EnergySegmenter
 import com.anchor.core.ambient.SpeechSegmenter
 import com.anchor.core.ambient.VoiceMatch
 import com.anchor.core.storage.Storage
+import com.anchor.mine.ambient.AmbientForegroundService
 import com.mine.companion.store.VoiceCheckTryUi
 import com.mine.companion.store.VoiceCheckUi
 import kotlinx.coroutines.CoroutineScope
@@ -50,8 +51,13 @@ object VoiceCheckSession {
         stopRequested = false
         _ui.update { it.copy(phase = "recording", other = other, level = 0f, last = null) }
         job = scope.launch(Dispatchers.IO) {
+            AudioRecorderHelper.claimForegroundMic()
+            AmbientForegroundService.refresh(context)
+            delay(120)
             val recorder = AudioRecorderHelper(maxDurationSeconds = 12, isForegroundUserMic = true)
             if (!recorder.startRecording(this)) {
+                AudioRecorderHelper.releaseForegroundMic()
+                AmbientForegroundService.refresh(context)
                 _ui.update { it.copy(phase = "idle", problem = "The microphone is busy or not allowed.") }
                 return@launch
             }
@@ -60,16 +66,18 @@ object VoiceCheckSession {
             var loudMs = 0L
             try {
                 while (isActive && !stopRequested) {
-                    delay(100)
+                    delay(80)
                     val rms = recorder.currentRms
                     _ui.update { it.copy(level = (rms * 8f).coerceIn(0f, 1f)) }
                     val now = System.currentTimeMillis()
-                    if (rms > 0.02f) { lastLoud = now; loudMs += 100 }
-                    if (loudMs >= 1_000 && now - lastLoud > 1_200) break
-                    if (now - started > 10_000) break
+                    if (rms > 0.010f) { lastLoud = now; loudMs += 80 }
+                    if (loudMs >= 1_600L && now - lastLoud > 1_200L) break
+                    if (now - started > 10_000L) break
                 }
             } finally {
                 val samples = recorder.stopRecording()
+                AudioRecorderHelper.releaseForegroundMic()
+                AmbientForegroundService.refresh(context)
                 score(context, storage, samples, other)
             }
         }
@@ -87,14 +95,27 @@ object VoiceCheckSession {
         } finally {
             (seg as? java.io.Closeable)?.close()
         }
-        val voiced = speech.fold(FloatArray(0)) { acc, s -> acc + s.samples }
-        val speechMs = voiced.size * 1000L / 16_000L
+        val speechSamples = speech.sumOf { it.samples.size }
+        val speechMs = speechSamples * 1000L / 16_000L
         val vp = runCatching { storage.getVoiceprint() }.getOrNull()
-        val emb = if (voiced.size >= 8_000 && vp != null) runCatching { engine?.embeddingFor(voiced, vp.modelRef) }.getOrNull() else null
+        val emb = if (speechSamples >= 8_000 && vp != null) {
+            runCatching { engine?.embeddingForSegments(speech, vp.modelRef) }.getOrNull()
+        } else null
         val tLo = storage.getSetting("ambient.t_lo")?.toFloatOrNull()?.coerceIn(0.3f, 0.9f) ?: 0.60f
-        val tHi = storage.getSetting("ambient.t_hi")?.toFloatOrNull()?.coerceIn(0.4f, 0.95f) ?: 0.80f
+        val tHi = storage.getSetting("ambient.t_hi")?.toFloatOrNull()?.coerceIn(0.4f, 0.95f) ?: 0.72f
         val r = VoiceMatch.judge(emb, vp?.toFloatArray(), vp?.modelRef, neural, speechMs, tLo, tHi)
-        val attempt = VoiceCheckTryUi(other = other, score = r.score, verdict = r.verdict.name.lowercase(), title = r.verdict.title, counted = r.verdict in COUNTED)
+        val band = r.band
+        val attempt = VoiceCheckTryUi(
+            other = other,
+            score = r.score,
+            verdict = r.verdict.name.lowercase(),
+            title = r.verdict.title,
+            counted = r.verdict in COUNTED,
+            band = band.label,
+            bandKey = band.name.lowercase(),
+            speechMs = speechMs,
+            modelTag = vp?.modelRef ?: VoiceMatch.modelRefFor(neural),
+        )
         _ui.update { st ->
             val tries = (st.tries + attempt).takeLast(12)
             val selfScores = tries.filter { !it.other && it.counted }.map { it.score }

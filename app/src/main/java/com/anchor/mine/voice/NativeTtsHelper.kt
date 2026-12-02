@@ -36,7 +36,13 @@ object NativeTtsHelper {
                                     onPlaybackComplete = null
                                     cb?.invoke()
                                 }
+                                @Deprecated("Deprecated in Java")
                                 override fun onError(utteranceId: String?) {
+                                    val cb = onPlaybackComplete
+                                    onPlaybackComplete = null
+                                    cb?.invoke()
+                                }
+                                override fun onError(utteranceId: String?, errorCode: Int) {
                                     val cb = onPlaybackComplete
                                     onPlaybackComplete = null
                                     cb?.invoke()

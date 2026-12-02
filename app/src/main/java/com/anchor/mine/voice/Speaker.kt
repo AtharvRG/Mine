@@ -126,6 +126,7 @@ object Speaker {
         AmbientStatusBus.clearSpeaking()
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private suspend fun runQueue() {
         for (item in queue) {
             if (isStale(item)) {
@@ -327,10 +328,10 @@ object Speaker {
     }
 
     private fun localeFor(text: String): Locale = when {
-        text.any { it in 'ऀ'..'ॿ' } -> Locale("hi", "IN")
-        text.any { it in '؀'..'ۿ' } -> Locale("ar")
-        text.any { it in 'ঀ'..'৿' } -> Locale("bn", "IN")
-        text.any { it in '஀'..'௿' } -> Locale("ta", "IN")
+        text.any { it in 'ऀ'..'ॿ' } -> Locale.forLanguageTag("hi-IN")
+        text.any { it in '؀'..'ۿ' } -> Locale.forLanguageTag("ar")
+        text.any { it in 'ঀ'..'৿' } -> Locale.forLanguageTag("bn-IN")
+        text.any { it in '஀'..'௿' } -> Locale.forLanguageTag("ta-IN")
         else -> Locale.getDefault()
     }
 

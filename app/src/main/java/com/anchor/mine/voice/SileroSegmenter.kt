@@ -41,7 +41,7 @@ class SileroSegmenter(private val vad: Vad, override val sampleRate: Int = 16_00
     private fun collect() {
         while (!vad.empty()) {
             val s = vad.front()
-            done += VadSegment(s.start.toLong(), s.samples.copyOf(), sampleRate)
+            done += VadSegment(s.start, s.samples.copyOf(), sampleRate)
             vad.pop()
         }
     }

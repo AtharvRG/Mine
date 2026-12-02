@@ -113,7 +113,7 @@ object VoiceEnrollment {
 
     /** Checks one clip on its own, before its embedding is compared with the others. */
     fun issuesOf(m: ClipMetrics): List<Issue> = buildList {
-        if (m.speechMs < 2_000) add(Issue.TOO_SHORT)
+        if (m.speechMs < 1_600) add(Issue.TOO_SHORT)
         if (m.speechDb < -38f) add(Issue.TOO_QUIET)
         if (m.clippedRatio > 0.01f) add(Issue.CLIPPING)
         if (m.snrDb < 15f && m.speechDb >= -38f) add(Issue.NOISY)
@@ -167,8 +167,8 @@ object VoiceEnrollment {
         val selfSims = clips.filter { it.ok }.mapNotNull { it.similarity }
         val minSelf = selfSims.minOrNull() ?: 0.6f
         val meanSelf = if (selfSims.isEmpty()) 0.75f else selfSims.average().toFloat()
-        val tLo = (minSelf - 0.15f).coerceIn(0.45f, 0.70f)
-        val tHi = (meanSelf - 0.05f).coerceIn(tLo + 0.10f, 0.90f)
+        val tLo = (minSelf - 0.15f).coerceIn(0.45f, 0.65f)
+        val tHi = (meanSelf - 0.08f).coerceIn(tLo + 0.08f, 0.80f)
 
         val advice = buildList {
             val counts = clips.flatMap { it.issues }.groupingBy { it }.eachCount()

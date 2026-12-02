@@ -322,11 +322,10 @@ object VoiceSession {
             } finally {
                 (seg as? java.io.Closeable)?.close()
             }
-            val voiced = speech.fold(FloatArray(0)) { acc, sg -> acc + sg.samples }
-            val speechMs = voiced.size * 1000L / 16_000L
-            val emb = if (speechMs >= com.anchor.core.ambient.VoiceMatch.MIN_SPEECH_MS) engine.embeddingFor(voiced, vp.modelRef) else null
+            val speechMs = speech.sumOf { it.samples.size } * 1000L / 16_000L
+            val emb = if (speechMs >= com.anchor.core.ambient.VoiceMatch.MIN_SPEECH_MS) engine.embeddingForSegments(speech, vp.modelRef) else null
             val tLo = storage.getSetting("ambient.t_lo")?.toFloatOrNull()?.coerceIn(0.3f, 0.9f) ?: 0.60f
-            val tHi = storage.getSetting("ambient.t_hi")?.toFloatOrNull()?.coerceIn(0.4f, 0.95f) ?: 0.80f
+            val tHi = storage.getSetting("ambient.t_hi")?.toFloatOrNull()?.coerceIn(0.4f, 0.95f) ?: 0.72f
             val r = com.anchor.core.ambient.VoiceMatch.judge(emb, vp.toFloatArray(), vp.modelRef, engine.isSpeakerExtractorAvailable, speechMs, tLo, tHi)
             com.anchor.core.devlog.DevLog.event("voice", "Speaker check: ${r.verdict.name.lowercase()}", "score ${"%.2f".format(java.util.Locale.ROOT, r.score)}")
             com.anchor.core.ambient.VoiceMatch.acceptInConversation(r)

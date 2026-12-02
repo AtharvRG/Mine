@@ -309,12 +309,11 @@ class AmbientForegroundService : Service() {
             try { app.sharedStorage.await() } catch (_: Exception) { null }
         } else null
 
-        // 5. Thermal pause
+        // 5. Thermal pause (user toggle "ambient.thermal_pause" defaults to enabled = "1")
         val powerManager = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        val isThermalThrottling = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            (powerManager?.currentThermalStatus ?: 0) >= android.os.PowerManager.THERMAL_STATUS_SEVERE
-        } else false
-        if (isThermalThrottling || storage?.getSetting("ambient.thermal_pause") == "1") {
+        val isThermalThrottling = (powerManager?.currentThermalStatus ?: 0) >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+        val thermalPauseEnabled = storage?.getSetting("ambient.thermal_pause") != "0"
+        if (thermalPauseEnabled && isThermalThrottling) {
             updateState(AmbientState.Sleeping(AmbientSleepReason.THERMAL_PAUSE))
             return
         }
@@ -429,7 +428,7 @@ class AmbientForegroundService : Service() {
             nimFunctionId = get(KEY_NIM_FUNCTION)?.takeIf { it.isNotBlank() } ?: NimWhisperClient.DEFAULT_FUNCTION_ID,
             language = get(KEY_STT_LANGUAGE)?.takeIf { it.isNotBlank() } ?: "en",
             tLo = get("ambient.t_lo")?.toFloatOrNull()?.coerceIn(0.3f, 0.9f) ?: 0.60f,
-            tHi = get("ambient.t_hi")?.toFloatOrNull()?.coerceIn(0.4f, 0.95f) ?: 0.80f,
+            tHi = get("ambient.t_hi")?.toFloatOrNull()?.coerceIn(0.4f, 0.95f) ?: 0.72f,
             gateUserPresence = get("ambient.gate_user_presence") != "0",
             windowGapMs = (get("ambient.window_gap_s")?.toLongOrNull() ?: 90L).coerceIn(10L, 600L) * 1000L,
             batchMs = (get("ambient.batch_s")?.toLongOrNull() ?: 30L).coerceIn(5L, 60L) * 1000L,
@@ -612,7 +611,7 @@ class AmbientForegroundService : Service() {
                             )
                         )
                     }
-                    publishStats(pipe, scored.score.takeIf { emb != null }, scored.label.wire)
+                    publishStats(pipe, scored.score.takeIf { emb != null }, scored.label.wire, cfg.tLo, cfg.tHi)
                     hand(ready)
                 }
             }
@@ -686,7 +685,7 @@ class AmbientForegroundService : Service() {
         }
     }
 
-    private fun publishStats(pipe: AmbientPipeline, score: Float?, label: String?) {
+    private fun publishStats(pipe: AmbientPipeline, score: Float?, label: String?, tLo: Float, tHi: Float) {
         val st = pipe.stats
         val cur = AmbientStatusBus.pipeline.value
         AmbientStatusBus.publishPipeline(
@@ -694,6 +693,7 @@ class AmbientForegroundService : Service() {
                 userSegments = st.userSegments, otherSegments = st.otherSegments,
                 windowsTranscribed = st.windowsTranscribed, windowsDropped = st.windowsDropped,
                 lastScore = score ?: cur.lastScore, lastLabel = label ?: cur.lastLabel,
+                lastTLo = tLo, lastTHi = tHi,
             )
         )
     }
@@ -768,7 +768,6 @@ class AmbientForegroundService : Service() {
                                 NimWhisperClient.Result.AllKeysBusy -> "All NVIDIA keys are rate-limited — using the phone"
                                 is NimWhisperClient.Result.AuthFailed -> "NVIDIA rejected the key — check it in Listening settings"
                                 is NimWhisperClient.Result.Failed -> "Whisper failed (${r.message}) — using the phone"
-                                else -> null
                             }
                             AmbientStatusBus.publishPipeline(AmbientStatusBus.pipeline.value.copy(sttNote = reason))
                             fellBack = true

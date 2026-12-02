@@ -30,7 +30,7 @@ object VoiceMatch {
         null, "" -> Family.UNKNOWN
         "campplus", MODEL_NEURAL -> Family.NEURAL
         "dsp-fallback", "sherpa-onnx-v1", MODEL_FALLBACK -> Family.FALLBACK
-        else -> if (modelRef?.contains("campplus", ignoreCase = true) == true) Family.NEURAL else Family.FALLBACK
+        else -> if (modelRef.contains("campplus", ignoreCase = true)) Family.NEURAL else Family.FALLBACK
     }
 
     fun modelRefFor(neural: Boolean): String = if (neural) MODEL_NEURAL else MODEL_FALLBACK
@@ -51,6 +51,42 @@ object VoiceMatch {
         NEEDS_REENROL("Record your voice again"),
     }
 
+    /** Four qualitative match bands derived from cosine score relative to the calibrated thresholds. */
+    enum class Band(val label: String) {
+        STRONG("Strong match"),
+        GOOD("Good match"),
+        DOUBTFUL("Doubtful match"),
+        NOT_YOU("Not you"),
+    }
+
+    /** Threshold above [tHi] where a speaker embedding clearly exceeds baseline recognition. */
+    fun strongThreshold(tHi: Float): Float = (tHi + 0.06f).coerceAtMost(0.84f)
+
+    /** Maps a raw cosine similarity [score] onto four qualitative bands around [tLo] and [tHi]. */
+    fun bandFor(score: Float, tLo: Float, tHi: Float): Band = when {
+        score >= strongThreshold(tHi) -> Band.STRONG
+        score >= tHi -> Band.GOOD
+        score >= tLo -> Band.DOUBTFUL
+        else -> Band.NOT_YOU
+    }
+
+    /**
+     * Maps raw cosine similarity onto a visual 0..1 track where [tLo], [tHi], and strong sit at
+     * balanced anchor positions rather than misrepresenting raw cosine as a linear percentage.
+     */
+    fun meterPosition(score: Float, tLo: Float, tHi: Float): Float {
+        val lo = tLo.coerceIn(0.30f, 0.85f)
+        val hi = tHi.coerceIn(lo + 0.05f, 0.94f)
+        val st = strongThreshold(hi).coerceAtLeast(hi + 0.04f)
+        return when {
+            score <= 0.15f -> 0f
+            score < lo -> ((score - 0.15f) / (lo - 0.15f)) * 0.36f
+            score < hi -> 0.36f + ((score - lo) / (hi - lo)) * 0.32f
+            score < st -> 0.68f + ((score - hi) / (st - hi)) * 0.20f
+            else -> (0.88f + ((score - st) / (1.0f - st).coerceAtLeast(0.05f)) * 0.12f).coerceIn(0f, 1f)
+        }.coerceIn(0f, 1f)
+    }
+
     data class Result(
         val verdict: Verdict,
         /** Cosine similarity with the voiceprint, -1..1; 0 when nothing was compared. */
@@ -60,6 +96,7 @@ object VoiceMatch {
         /** False with the fallback model: the score is a rough guess. */
         val reliable: Boolean,
     ) {
+        val band: Band get() = bandFor(score, tLo, tHi)
         /** Plain advice for the user. */
         val advice: String
             get() = when (verdict) {

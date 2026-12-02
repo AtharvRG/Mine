@@ -77,39 +77,62 @@ class SherpaVoiceEngine private constructor(
     }
 
     /**
-     * Extracts speaker embedding using neural SpeakerEmbeddingExtractor (campplus)
-     * if available, otherwise gracefully falls back to deterministic autocorrelation + DCT.
+     * Extracts a normalized speaker embedding using the neural SpeakerEmbeddingExtractor (CAM++)
+     * when installed, otherwise falls back cleanly to deterministic autocorrelation + DCT.
      */
-    fun extractSpeakerEmbedding(samples: FloatArray, sampleRate: Int = 16000): FloatArray = synchronized(speakerLock) {
-        val extractor = speakerExtractor ?: return@synchronized SyntheticAudioFixtures.extractVoiceprintFromAudio(samples)
-        val stream = try {
-            extractor.createStream()
-        } catch (_: Throwable) {
-            return@synchronized SyntheticAudioFixtures.extractVoiceprintFromAudio(samples)
-        }
-        return@synchronized try {
-            stream.acceptWaveform(samples, sampleRate)
-            stream.inputFinished()
-            extractor.compute(stream)
-        } catch (_: Throwable) {
-            SyntheticAudioFixtures.extractVoiceprintFromAudio(samples)
-        } finally {
-            try { stream.release() } catch (_: Throwable) {}
-        }
+    fun extractSpeakerEmbedding(samples: FloatArray, sampleRate: Int = 16000): FloatArray {
+        val prepared = com.anchor.core.ambient.VoiceAudioPrep.prepareUtterance(samples, sampleRate)
+        return extractRawNeural(prepared, sampleRate)
+            ?: com.anchor.core.voice.SyntheticAudioFixtures.extractVoiceprintFromAudio(prepared)
     }
 
     /**
-     * The neural speaker embedding only: null when the model isn't installed or failed on this
-     * audio. Unlike [extractSpeakerEmbedding] it never substitutes the fallback, whose vectors
-     * can't be compared with a neural voiceprint (see VoiceMatch).
+     * Neural speaker embedding only: null when the model isn't installed or extraction failed.
+     * Never substitutes the DSP fallback, whose vectors live in a separate space (see VoiceMatch).
      */
-    fun extractSpeakerEmbeddingStrict(samples: FloatArray, sampleRate: Int = 16000): FloatArray? = synchronized(speakerLock) {
+    fun extractSpeakerEmbeddingStrict(samples: FloatArray, sampleRate: Int = 16000): FloatArray? {
+        val prepared = com.anchor.core.ambient.VoiceAudioPrep.prepareUtterance(samples, sampleRate)
+        return extractRawNeural(prepared, sampleRate)
+    }
+
+    /**
+     * Extracts a speaker embedding across VAD [segments], pooling per-segment neural x-vectors
+     * when multiple clean segments (>= 0.9 s) exist so disjoint silences never add splice clicks.
+     */
+    fun extractSpeakerEmbeddingFromSegments(
+        segments: List<com.anchor.core.ambient.VadSegment>,
+        sampleRate: Int = 16000,
+        neuralOnly: Boolean = false,
+    ): FloatArray? {
+        val cleanSegments = segments.filter { it.samples.isNotEmpty() }
+        if (cleanSegments.isEmpty()) return null
+        if (isSpeakerExtractorAvailable) {
+            val longSegs = cleanSegments.filter { it.samples.size >= (sampleRate * 9) / 10 }
+            if (longSegs.size >= 2) {
+                val weighted = longSegs.mapNotNull { seg ->
+                    val emb = extractSpeakerEmbeddingStrict(seg.samples, sampleRate) ?: return@mapNotNull null
+                    val weight = kotlin.math.sqrt((seg.samples.size.toFloat() / sampleRate).coerceAtLeast(0.5f))
+                    emb to weight
+                }
+                com.anchor.core.ambient.VoiceAudioPrep.poolNormalizedEmbeddings(weighted)?.let { return it }
+            }
+            val joined = com.anchor.core.ambient.VoiceAudioPrep.joinSegments(cleanSegments.map { it.samples }, sampleRate)
+            return extractRawNeural(joined, sampleRate)
+        }
+        if (neuralOnly) return null
+        val joined = com.anchor.core.ambient.VoiceAudioPrep.joinSegments(cleanSegments.map { it.samples }, sampleRate)
+        return SyntheticAudioFixtures.extractVoiceprintFromAudio(joined)
+    }
+
+    private fun extractRawNeural(preparedSamples: FloatArray, sampleRate: Int): FloatArray? = synchronized(speakerLock) {
         val extractor = speakerExtractor ?: return@synchronized null
+        if (preparedSamples.size < sampleRate / 2) return@synchronized null
         val stream = try { extractor.createStream() } catch (_: Throwable) { return@synchronized null }
         return@synchronized try {
-            stream.acceptWaveform(samples, sampleRate)
+            stream.acceptWaveform(preparedSamples, sampleRate)
             stream.inputFinished()
-            extractor.compute(stream)
+            val emb = extractor.compute(stream)
+            if (com.anchor.core.ambient.VoiceAudioPrep.isValidEmbedding(emb)) emb else null
         } catch (_: Throwable) {
             null
         } finally {
@@ -121,8 +144,24 @@ class SherpaVoiceEngine private constructor(
     fun embeddingFor(samples: FloatArray, printRef: String?): FloatArray? =
         when (com.anchor.core.ambient.VoiceMatch.family(printRef)) {
             com.anchor.core.ambient.VoiceMatch.Family.NEURAL -> extractSpeakerEmbeddingStrict(samples)
-            else -> if (isSpeakerExtractorAvailable) null else SyntheticAudioFixtures.extractVoiceprintFromAudio(samples)
+            else -> if (isSpeakerExtractorAvailable) null else SyntheticAudioFixtures.extractVoiceprintFromAudio(
+                com.anchor.core.ambient.VoiceAudioPrep.prepareUtterance(samples)
+            )
         }
+
+    /** Multi-segment variant of [embeddingFor] preserving speaker space compatibility. */
+    fun embeddingForSegments(
+        segments: List<com.anchor.core.ambient.VadSegment>,
+        printRef: String?,
+        sampleRate: Int = 16000,
+    ): FloatArray? = when (com.anchor.core.ambient.VoiceMatch.family(printRef)) {
+        com.anchor.core.ambient.VoiceMatch.Family.NEURAL ->
+            extractSpeakerEmbeddingFromSegments(segments, sampleRate, neuralOnly = true)
+        else -> if (isSpeakerExtractorAvailable) null else {
+            val joined = com.anchor.core.ambient.VoiceAudioPrep.joinSegments(segments.map { it.samples }, sampleRate)
+            SyntheticAudioFixtures.extractVoiceprintFromAudio(joined)
+        }
+    }
 
     private fun requestFocus(): Boolean {
         val am = audioManager ?: return true
@@ -501,7 +540,7 @@ class SherpaVoiceEngine private constructor(
                 } catch (_: Throwable) {
                     null
                 }
-                if (created == null || (!created.isSttAvailable && !created.isTtsAvailable && !created.isVadAvailable)) {
+                if (created == null || (!created.isSttAvailable && !created.isTtsAvailable && !created.isVadAvailable && !created.isSpeakerExtractorAvailable)) {
                     try { created?.close() } catch (_: Throwable) {}
                     // Short back-off: a model that finishes downloading should be usable right away.
                     nextRetryAt = System.currentTimeMillis() + 30_000L
@@ -563,9 +602,12 @@ class SherpaVoiceEngine private constructor(
             context?.let { prewarm(it) }
         }
 
+        private fun audioThreads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+
         fun create(context: Context, customPaths: VoiceModelPaths? = null): SherpaVoiceEngine? {
             val paths = customPaths ?: VoiceModelPaths.resolve(context) ?: return null
             if (!paths.vadPresent && !paths.sttComplete && !paths.anyTtsComplete && !paths.speakerPresent) return null
+            val threads = audioThreads()
 
             val vad = if (paths.vadPresent) try {
                 Vad(null, sileroConfig(paths))
@@ -581,7 +623,7 @@ class SherpaVoiceEngine private constructor(
                         joiner = paths.sttJoiner.absolutePath
                     ),
                     tokens = paths.sttTokens.absolutePath,
-                    numThreads = 2,
+                    numThreads = threads,
                     debug = false,
                     provider = "cpu"
                 )
@@ -606,7 +648,7 @@ class SherpaVoiceEngine private constructor(
                     dataDir = paths.kittenDataDir!!.absolutePath,
                     lengthScale = 1.0f
                 )
-                OfflineTts(null, OfflineTtsConfig(model = OfflineTtsModelConfig(kitten = kitten, numThreads = 2, debug = false, provider = "cpu")))
+                OfflineTts(null, OfflineTtsConfig(model = OfflineTtsModelConfig(kitten = kitten, numThreads = threads, debug = false, provider = "cpu")))
             } catch (_: Throwable) {
                 null
             } else if (paths.ttsComplete) try {
@@ -621,7 +663,7 @@ class SherpaVoiceEngine private constructor(
                 )
                 val ttsModelConfig = OfflineTtsModelConfig(
                     kokoro = kokoroConfig,
-                    numThreads = 2,
+                    numThreads = threads,
                     debug = false,
                     provider = "cpu"
                 )
@@ -636,7 +678,7 @@ class SherpaVoiceEngine private constructor(
                 if (modelFile != null && modelFile.exists()) {
                     val speakerConfig = SpeakerEmbeddingExtractorConfig(
                         model = modelFile.absolutePath,
-                        numThreads = 2,
+                        numThreads = threads,
                         debug = false,
                         provider = "cpu"
                     )

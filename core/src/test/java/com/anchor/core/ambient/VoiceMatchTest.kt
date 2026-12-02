@@ -53,4 +53,15 @@ class VoiceMatchTest {
         assertTrue(VoiceMatch.separation(listOf(0.85f), listOf(0.3f), 0.6f)!!.startsWith("Mine tells you apart"))
         assertTrue(VoiceMatch.separation(listOf(0.5f), listOf(0.7f), 0.6f)!!.contains("can't tell"))
     }
+
+    @Test fun qualitativeBands_mapFourClearTiersAroundThresholds() {
+        val tLo = 0.60f
+        val tHi = 0.72f
+        assertEquals(VoiceMatch.Band.NOT_YOU, VoiceMatch.bandFor(0.45f, tLo, tHi))
+        assertEquals(VoiceMatch.Band.DOUBTFUL, VoiceMatch.bandFor(0.65f, tLo, tHi))
+        assertEquals(VoiceMatch.Band.GOOD, VoiceMatch.bandFor(0.74f, tLo, tHi))
+        assertEquals(VoiceMatch.Band.STRONG, VoiceMatch.bandFor(0.81f, tLo, tHi))
+        assertTrue(VoiceMatch.meterPosition(0.74f, tLo, tHi) > VoiceMatch.meterPosition(0.65f, tLo, tHi))
+        assertTrue(VoiceMatch.meterPosition(0.81f, tLo, tHi) > VoiceMatch.meterPosition(0.74f, tLo, tHi))
+    }
 }

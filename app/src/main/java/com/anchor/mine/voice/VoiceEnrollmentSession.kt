@@ -7,10 +7,14 @@ package com.anchor.mine.voice
 import android.content.Context
 import com.anchor.core.ambient.EnergySegmenter
 import com.anchor.core.ambient.SpeechSegmenter
+import com.anchor.core.ambient.VoiceAudioPrep
 import com.anchor.core.ambient.VoiceEnrollment
+import com.anchor.core.ambient.VoiceMatch
 import com.anchor.core.ambient.Voiceprint
+import com.anchor.core.devlog.DevLog
 import com.anchor.core.storage.Storage
 import com.anchor.core.voice.SyntheticAudioFixtures
+import com.anchor.mine.ambient.AmbientForegroundService
 import com.mine.companion.store.EnrollmentClipUi
 import com.mine.companion.store.EnrollmentUi
 import kotlinx.coroutines.CoroutineScope
@@ -51,14 +55,20 @@ object VoiceEnrollmentSession {
         _ui.value = EnrollmentUi()
     }
 
-    /** Records prompt [index]; stops by itself 1.3 s after the user finishes speaking (12 s cap). */
+    /** Records prompt [index]; stops by itself 1.5 s after the user finishes speaking (12 s cap). */
     fun record(context: Context, scope: CoroutineScope, index: Int) {
         if (job?.isActive == true) return
         stopRequested = false
         _ui.update { it.copy(phase = "recording", prompt = index, level = 0f, verdict = null, verdictTitle = null, advice = emptyList(), saved = false) }
         job = scope.launch(Dispatchers.IO) {
+            // Claim foreground mic before opening AudioRecord so ambient listening yields cleanly on Android 14+.
+            AudioRecorderHelper.claimForegroundMic()
+            AmbientForegroundService.refresh(context)
+            delay(120)
             val recorder = AudioRecorderHelper(maxDurationSeconds = 15, isForegroundUserMic = true)
             if (!recorder.startRecording(this)) {
+                AudioRecorderHelper.releaseForegroundMic()
+                AmbientForegroundService.refresh(context)
                 _ui.update { it.copy(phase = "idle", advice = listOf("The microphone is busy or not allowed.")) }
                 return@launch
             }
@@ -67,17 +77,19 @@ object VoiceEnrollmentSession {
             var loudMs = 0L
             try {
                 while (isActive && !stopRequested) {
-                    delay(100)
+                    delay(80)
                     val rms = recorder.currentRms
                     _ui.update { it.copy(level = (rms * 8f).coerceIn(0f, 1f)) }
                     val now = System.currentTimeMillis()
-                    if (rms > 0.02f) { lastLoud = now; loudMs += 100 }
-                    val spokeEnough = loudMs >= 1_000
-                    if (spokeEnough && now - lastLoud > 1_300) break
-                    if (now - started > 12_000) break
+                    if (rms > 0.010f) { lastLoud = now; loudMs += 80 }
+                    val spokeEnough = loudMs >= 2_200L
+                    if (spokeEnough && now - lastLoud > 1_500L) break
+                    if (now - started > 12_000L) break
                 }
             } finally {
                 val samples = recorder.stopRecording()
+                AudioRecorderHelper.releaseForegroundMic()
+                AmbientForegroundService.refresh(context)
                 analyseClip(context, index, samples)
             }
         }
@@ -97,14 +109,18 @@ object VoiceEnrollmentSession {
         } finally {
             (seg as? java.io.Closeable)?.close()
         }
-        val speechSamples = speech.fold(FloatArray(0)) { acc, s -> acc + s.samples }
-        val speechMs = speechSamples.size * 1000L / 16_000L
+        val speechSampleCount = speech.sumOf { it.samples.size }
+        val speechMs = speechSampleCount * 1000L / 16_000L
         val metrics = VoiceEnrollment.measure(samples, 16_000, speechMs)
         // All clips from one model: with the neural model installed a failed clip is just
         // unusable, never silently replaced by a fallback vector from another space.
-        val embedding = if (speechSamples.size >= 16_000) {
-            if (neural) runCatching { engine?.extractSpeakerEmbeddingStrict(speechSamples) }.getOrNull()
-            else SyntheticAudioFixtures.extractVoiceprintFromAudio(speechSamples)
+        val embedding = if (speechSampleCount >= 12_800) {
+            if (neural) {
+                runCatching { engine?.extractSpeakerEmbeddingFromSegments(speech, neuralOnly = true) }.getOrNull()
+            } else {
+                val joined = VoiceAudioPrep.joinSegments(speech.map { it.samples })
+                SyntheticAudioFixtures.extractVoiceprintFromAudio(joined)
+            }
         } else null
         clips[index] = Clip(metrics, embedding)
         val issues = VoiceEnrollment.issuesOf(metrics)
@@ -112,7 +128,14 @@ object VoiceEnrollmentSession {
             val others = st.clips.filter { it.index != index }
             st.copy(
                 phase = "idle",
-                clips = (others + EnrollmentClipUi(index, issues.map { it.message }, issues.isEmpty(), null)).sortedBy { it.index },
+                clips = (others + EnrollmentClipUi(
+                    index = index,
+                    issues = issues.map { it.message },
+                    ok = issues.isEmpty(),
+                    similarity = null,
+                    speechMs = metrics.speechMs,
+                    snrDb = metrics.snrDb,
+                )).sortedBy { it.index },
                 prompt = nextPrompt(index),
                 neural = neural,
             )
@@ -132,11 +155,22 @@ object VoiceEnrollmentSession {
         _ui.update {
             it.copy(
                 phase = "done",
-                clips = r.clips.map { c -> EnrollmentClipUi(c.index, c.issues.map { i -> i.message }, c.ok, c.similarity) },
+                clips = r.clips.map { c ->
+                    EnrollmentClipUi(
+                        index = c.index,
+                        issues = c.issues.map { i -> i.message },
+                        ok = c.ok,
+                        similarity = c.similarity,
+                        speechMs = c.metrics.speechMs,
+                        snrDb = c.metrics.snrDb,
+                    )
+                },
                 verdict = r.verdict.name.lowercase(),
                 verdictTitle = r.verdict.title,
                 advice = r.advice,
                 consistency = r.consistency,
+                tLo = r.tLo,
+                tHi = r.tHi,
                 neural = neural,
             )
         }
@@ -150,16 +184,33 @@ object VoiceEnrollmentSession {
         _ui.update { st -> st.copy(phase = "idle", prompt = index, verdict = null, verdictTitle = null, clips = st.clips.filter { it.index != index }) }
     }
 
-    /** Stores the voiceprint and the thresholds tuned to it. Returns false when there is nothing good to save. */
-    suspend fun save(storage: Storage): Boolean {
-        val r = lastResult ?: return false
-        val print = r.voiceprint ?: return false
-        val now = System.currentTimeMillis()
-        storage.saveVoiceprint(Voiceprint.fromFloatArray("vp-local", print, com.anchor.core.ambient.VoiceMatch.modelRefFor(neural), now))
-        storage.saveSetting("ambient.t_lo", "%.2f".format(java.util.Locale.ROOT, r.tLo))
-        storage.saveSetting("ambient.t_hi", "%.2f".format(java.util.Locale.ROOT, r.tHi))
-        storage.saveSetting("ambient.voiceprint_quality", r.verdict.name.lowercase())
-        _ui.update { it.copy(saved = true) }
-        return true
+    data class SaveOutcome(val ok: Boolean, val error: String? = null)
+
+    /** Stores the voiceprint and tuned thresholds, verifying SQLite readback before returning ok. */
+    suspend fun saveWithError(storage: Storage): SaveOutcome {
+        val r = lastResult ?: return SaveOutcome(false, "Finish reading the clips before saving.")
+        val print = r.voiceprint ?: return SaveOutcome(false, "Need at least ${VoiceEnrollment.MIN_CLIPS} clear clips before saving.")
+        return try {
+            val now = System.currentTimeMillis()
+            val modelRef = VoiceMatch.modelRefFor(neural)
+            storage.saveVoiceprint(Voiceprint.fromFloatArray("vp-local", print, modelRef, now))
+            storage.saveSetting("ambient.t_lo", "%.2f".format(java.util.Locale.ROOT, r.tLo))
+            storage.saveSetting("ambient.t_hi", "%.2f".format(java.util.Locale.ROOT, r.tHi))
+            storage.saveSetting("ambient.voiceprint_quality", r.verdict.name.lowercase())
+            val readback = storage.getVoiceprint()
+            if (readback == null || readback.embedding.isEmpty()) {
+                DevLog.event("error", "Voiceprint save verification failed: readback was null/empty")
+                return SaveOutcome(false, "Could not verify saved voiceprint in encrypted storage.")
+            }
+            _ui.update { it.copy(saved = true) }
+            SaveOutcome(true, null)
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            DevLog.event("error", "Failed to persist voiceprint", "${t.message ?: t.javaClass.simpleName}")
+            SaveOutcome(false, "Could not save voiceprint: ${t.message ?: t.javaClass.simpleName}")
+        }
     }
+
+    /** Stores the voiceprint and the thresholds tuned to it. Returns false when there is nothing good to save. */
+    suspend fun save(storage: Storage): Boolean = saveWithError(storage).ok
 }

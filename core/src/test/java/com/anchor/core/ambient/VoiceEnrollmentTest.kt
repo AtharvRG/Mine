@@ -73,4 +73,13 @@ class VoiceEnrollmentTest {
         val clipped = VoiceEnrollment.measure(FloatArray(sr * 3) { if (it % 2 == 0) 1f else -1f }, sr)
         assertTrue(VoiceEnrollment.Issue.CLIPPING in VoiceEnrollment.issuesOf(clipped))
     }
+
+    @Test fun naturalShortSentenceStillPassesAndCalibratesRealisticThi() {
+        val crisp = clean.copy(speechMs = 1_750)
+        val r = VoiceEnrollment.assess(List(5) { crisp }, speaker(11, 5, 0.25f), neuralModel = true)
+        assertEquals(VoiceEnrollment.Verdict.GOOD, r.verdict)
+        assertNotNull(r.voiceprint)
+        assertTrue("tHi should remain attainable in daily speech (${r.tHi})", r.tHi <= 0.80f)
+        assertTrue("tLo must stay protective (${r.tLo})", r.tLo in 0.45f..0.65f)
+    }
 }

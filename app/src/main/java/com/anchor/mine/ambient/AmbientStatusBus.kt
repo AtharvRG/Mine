@@ -39,9 +39,11 @@ object AmbientStatusBus {
         val otherSegments: Int = 0,
         val windowsTranscribed: Int = 0,
         val windowsDropped: Int = 0,
-        /** Last speaker-match score (0..1) and label, for the live "voice check". */
+        /** Last speaker-match score (0..1), label, and calibrated thresholds for live inspection. */
         val lastScore: Float? = null,
         val lastLabel: String? = null,
+        val lastTLo: Float = 0.60f,
+        val lastTHi: Float = 0.72f,
     )
 
     private val _pipeline = MutableStateFlow(Pipeline())
