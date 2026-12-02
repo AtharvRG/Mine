@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.anchor.core.gateway.Gateway
 import com.anchor.core.models.AlarmTier
 import com.anchor.core.models.NodeStateSnapshot
 import com.anchor.core.models.RawEvent
@@ -29,6 +30,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
 
         const val EXTRA_REMINDER_ID = "EXTRA_REMINDER_ID"
         const val EXTRA_NODE_ID = "EXTRA_NODE_ID"
+        const val EXTRA_TIER = "EXTRA_TIER"
         const val EXTRA_NOTIFICATION_ID = "EXTRA_NOTIFICATION_ID"
         const val EXTRA_TEXT = "EXTRA_TEXT"
     }
@@ -52,6 +54,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 val storage = app?.sharedStorage?.await() ?: return@launch
+                val scheduler = AndroidAlarmScheduler(context)
                 val now = System.currentTimeMillis()
 
                 when (action) {
@@ -61,19 +64,32 @@ class ReminderActionReceiver : BroadcastReceiver() {
                         if (nodeId != null) {
                             val node = storage.getNode(nodeId)
                             if (node != null && node.status != "done") {
-                                val beforeSnapshot = NodeStateSnapshot(node, null)
-                                val updatedNode = node.copy(status = "done", closedAt = now, updatedAt = now)
-                                val afterSnapshot = NodeStateSnapshot(updatedNode, null)
+                                val existingRem = reminderId?.let { storage.getReminderById(it) } ?: storage.getReminderByNodeId(node.id)
+                                val transition = Gateway.planCompletion(node, existingRem, now, completeVerb = "Completed")
+                                val beforeSnapshot = NodeStateSnapshot(node, existingRem)
+                                val afterSnapshot = NodeStateSnapshot(transition.newNode, transition.upsertReminder)
                                 val event = RawEvent(
                                     opId = "op_${UUID.randomUUID()}",
-                                    opType = "UPDATE",
+                                    opType = "COMPLETE",
                                     targetType = "node",
                                     targetId = node.id,
                                     beforeJson = Json.encodeToString(beforeSnapshot),
                                     afterJson = Json.encodeToString(afterSnapshot),
                                     tsUtc = now
                                 )
-                                storage.updateNodeAndCommit(updatedNode, event, deleteReminderId = reminderId)
+                                val deleteId = if (transition.isRecurring) null else (transition.deleteReminderId ?: reminderId)
+                                storage.updateNodeAndCommit(
+                                    transition.newNode,
+                                    event,
+                                    deleteReminderId = deleteId,
+                                    upsertReminder = transition.upsertReminder
+                                )
+                                val nextRem = transition.upsertReminder
+                                if (nextRem != null) {
+                                    scheduler.schedule(nextRem)
+                                } else if (deleteId != null) {
+                                    scheduler.cancel(deleteId)
+                                }
                             } else if (reminderId != null) {
                                 storage.deleteReminder(reminderId)
                             }
@@ -89,24 +105,34 @@ class ReminderActionReceiver : BroadcastReceiver() {
                     }
                     ACTION_SNOOZE -> {
                         val reminderId = intent.getStringExtra(EXTRA_REMINDER_ID) ?: return@launch
+                        val extraNodeId = intent.getStringExtra(EXTRA_NODE_ID)?.takeIf { it.isNotBlank() }
+                        val extraTier = intent.getStringExtra(EXTRA_TIER)?.let {
+                            if (it.equals("GENTLE", ignoreCase = true)) AlarmTier.GENTLE else AlarmTier.ALARM
+                        } ?: AlarmTier.ALARM
                         val text = intent.getStringExtra(EXTRA_TEXT) ?: "Reminder"
+                        val existing = storage.getReminderById(reminderId)
+                        val isRecurring = existing?.rrule != null || reminderId.startsWith("snooze_")
+                        // Never overwrite an already-advanced recurring reminder slot; snooze uses a one-shot id.
+                        val targetId = if (existing == null || existing.rrule != null) "snooze_${reminderId.removePrefix("snooze_")}" else reminderId
                         val snoozeFireAt = now + 10 * 60_000L // 10 minutes
                         val snoozedReminder = Reminder(
-                            id = reminderId,
-                            text = text,
+                            id = targetId,
+                            text = existing?.text ?: text,
                             fireAtMillis = snoozeFireAt,
-                            tier = AlarmTier.ALARM
+                            nodeId = existing?.nodeId ?: extraNodeId,
+                            tier = if (isRecurring) AlarmTier.ALARM else (existing?.tier ?: extraTier),
+                            rrule = null
                         )
                         storage.saveReminder(snoozedReminder)
                         try {
                             DirectBootAlarmStore(context).saveAlarm(
-                                id = reminderId,
+                                id = targetId,
                                 fireAtMillis = snoozeFireAt,
                                 tier = snoozedReminder.tier,
-                                label = text
+                                label = "Reminder"
                             )
                         } catch (_: Exception) {}
-                        AndroidAlarmScheduler(context).schedule(snoozedReminder)
+                        scheduler.schedule(snoozedReminder)
                     }
                 }
             } catch (t: Throwable) {

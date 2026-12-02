@@ -83,18 +83,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         super.onCreate(savedInstanceState)
 
-        if (Build.VERSION.SDK_INT >= 29) {
-            window.isNavigationBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
+        if (Build.VERSION.SDK_INT < 35) {
+            @Suppress("DEPRECATION")
             window.isStatusBarContrastEnforced = false
         }
-        if (Build.VERSION.SDK_INT >= 28) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                } else {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         keepSafeArea(findViewById(android.R.id.content))
 
@@ -199,14 +194,24 @@ class MainActivity : ComponentActivity() {
     // ---------------------------------------------------------------------------------------
 
     private fun showBiometricPrompt() {
+        val authenticators =
+            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        val manager = getSystemService(android.hardware.biometrics.BiometricManager::class.java)
+        val canAuth = runCatching { manager?.canAuthenticate(authenticators) }.getOrNull()
+        if (canAuth == android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ||
+            canAuth == android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ||
+            canAuth == android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE
+        ) {
+            // No biometrics and no screen lock enrolled: the lock cannot be enforced, so don't trap the user.
+            store.dispatch(MineAction.Engine(UiAction.UnlockApp))
+            return
+        }
         try {
             val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this)
                 .setTitle("Unlock Mine")
                 .setDescription("Your chats and memories are locked")
-                .setAllowedAuthenticators(
-                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-                )
+                .setAllowedAuthenticators(authenticators)
                 .build()
             prompt.authenticate(
                 android.os.CancellationSignal(),
@@ -215,11 +220,21 @@ class MainActivity : ComponentActivity() {
                     override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
                         store.dispatch(MineAction.Engine(UiAction.UnlockApp))
                     }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        if (errorCode == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
+                            errorCode == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL ||
+                            errorCode == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT
+                        ) {
+                            store.dispatch(MineAction.Engine(UiAction.UnlockApp))
+                        }
+                    }
                 },
             )
+        } catch (_: SecurityException) {
+            store.dispatch(MineAction.ShowToast("Unlock permission missing — tap Unlock to retry"))
         } catch (_: Exception) {
-            // No biometrics and no screen lock: the lock cannot be enforced, so don't trap the user.
-            store.dispatch(MineAction.Engine(UiAction.UnlockApp))
+            store.dispatch(MineAction.ShowToast("Couldn't open unlock prompt — tap Unlock to retry"))
         }
     }
 

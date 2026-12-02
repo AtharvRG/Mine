@@ -129,23 +129,22 @@ class Haptics(private val view: View) {
         view.performHapticFeedback(constant)
     }
 
-    fun tick() = fire(if (Build.VERSION.SDK_INT >= 27) HapticFeedbackConstants.KEYBOARD_TAP else HapticFeedbackConstants.VIRTUAL_KEY)
+    fun tick() = fire(HapticFeedbackConstants.KEYBOARD_TAP)
     fun soft() = fire(HapticFeedbackConstants.CLOCK_TICK)
-    fun confirm() = fire(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
-    fun warn() = fire(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
+    fun confirm() = fire(HapticFeedbackConstants.CONFIRM)
+    fun warn() = fire(HapticFeedbackConstants.REJECT)
 
     /** A drag crossed its commit point. */
-    fun detent() = fire(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.CLOCK_TICK)
+    fun detent() = fire(HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE)
+
+    /** A drag pulled back below its commit threshold. */
+    fun releaseDetent() = fire(HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE)
 
     /** A thrown surface reached rest. */
-    fun land() = fire(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CLOCK_TICK)
+    fun land() = fire(HapticFeedbackConstants.GESTURE_END)
 
     fun toggle(on: Boolean) = fire(
-        when {
-            Build.VERSION.SDK_INT < 34 -> HapticFeedbackConstants.CLOCK_TICK
-            on -> HapticFeedbackConstants.TOGGLE_ON
-            else -> HapticFeedbackConstants.TOGGLE_OFF
-        },
+        if (on) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF,
     )
 
     fun play(kind: HapticKind) = when (kind) {

@@ -222,6 +222,8 @@ class AlarmReceiver : BroadcastReceiver() {
                     val snoozeIntent = Intent(context, ReminderActionReceiver::class.java).apply {
                         action = ReminderActionReceiver.ACTION_SNOOZE
                         putExtra(ReminderActionReceiver.EXTRA_REMINDER_ID, id)
+                        putExtra(ReminderActionReceiver.EXTRA_NODE_ID, linkedNodeId)
+                        putExtra(ReminderActionReceiver.EXTRA_TIER, tier.name)
                         putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, id.hashCode())
                         putExtra(ReminderActionReceiver.EXTRA_TEXT, safeText)
                     }

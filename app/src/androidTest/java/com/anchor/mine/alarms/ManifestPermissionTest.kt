@@ -37,9 +37,13 @@ class ManifestPermissionTest {
             "Manifest must declare USE_EXACT_ALARM for setAlarmClock (Decision D-102b: setAlarmClock throws SecurityException on API 34 without it)",
             requestedPermissions.contains("android.permission.USE_EXACT_ALARM")
         )
-        assertFalse(
-            "Manifest must NOT declare VIBRATE (Zero Vibration Protocol)",
+        org.junit.Assert.assertTrue(
+            "Manifest must declare VIBRATE for UI/pill/alarm haptic feedback (Decision D-227)",
             requestedPermissions.contains("android.permission.VIBRATE")
+        )
+        org.junit.Assert.assertTrue(
+            "Manifest must declare USE_BIOMETRIC for BiometricPrompt App Lock",
+            requestedPermissions.contains("android.permission.USE_BIOMETRIC")
         )
         assertFalse(
             "Manifest must NOT declare WAKE_LOCK (Decision D-102)",

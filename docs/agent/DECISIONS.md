@@ -965,4 +965,9 @@ Rejected: printing only the first line of the message (the diagnostic fields `Al
 - **Rejected:** Hardcoded model downloads without checksum verification; unbounded remote ASR calls; storing raw audio recordings to flash storage.
 - **Proof:** All 756 `:core:test` pass, all 53 `:app:testDebugUnitTest` pass, `:app:assembleDebug` BUILD SUCCESSFUL, physical device smoke test on `moto g73 5G` (`10.175.15.5:5555`) verified live rendering.
 
-(Next free: D-227. Add: date, decision, reason, rejected.)
+## D-227 (2026-12-02) — Haptics, Alarm Vibration & Biometric Permission Alignment
+- **Decision:** Keep and enhance UI haptics (`Motion.kt` Android 14+ feedback constants and `FloatingChatPill` tactile primitives), alarm channel vibration, and `android.permission.VIBRATE`; declare `android.permission.USE_BIOMETRIC` and harden `MainActivity.showBiometricPrompt` so missing permission or errors never silently unlock App Lock; update `ManifestPermissionTest` and `CLAUDE.md` rule 7 to match.
+- **Reason:** Previous Zero Vibration Protocol stemmed from one device's damaged motor and conflicted with user preference to ship rich haptics on working Android 14+ devices while preserving privacy/lock safety.
+- **Rejected:** Stripping `RichHaptics` and alarm vibration across all user devices.
+
+(Next free: D-228. Add: date, decision, reason, rejected.)
