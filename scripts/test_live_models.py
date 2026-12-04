@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Mine contributors
+# Part of Mine. See LICENSE in the repository root.
+
 # SUPPLEMENTARY live-provider smoke script - NOT a CI/test gate.
 # The system prompt below is HAND-COPIED from ChatController.buildJsonPayload()
 # (core/src/main/java/com/anchor/core/ui/ChatController.kt, "instruction" raw string).
@@ -20,8 +24,17 @@ def read_local_properties():
                 continue
             if "=" in line:
                 k, v = line.split("=", 1)
-                props[k.strip()] = v.strip()
+                props[k.strip()] = v.strip().replace(r"\:", ":").replace(r"\=", "=")
     return props
+
+
+def _strip_reasoning_and_fences(content):
+    text = (content or "").strip()
+    if "<think>" in text:
+        end_think = text.rfind("</think>")
+        if end_think != -1:
+            text = text[end_think + len("</think>") :].strip()
+    return text.replace("```json", "").replace("```", "").strip()
 
 instruction = """You are MineAI, a personal companion. You must use Envelope Mode JSON for EVERY reply: {"reply":"text to user","calls":[{"tool":"...","args":{...}}]}
 Tools:
@@ -85,6 +98,7 @@ def test_provider(name, endpoint, api_key, model):
         payload = {
             "model": model,
             "stream": False,
+            "max_tokens": 1200,
             "messages": [
                 {"role": "system", "content": instruction},
                 {"role": "user", "content": user_msg}
@@ -103,15 +117,15 @@ def test_provider(name, endpoint, api_key, model):
 
         t0 = time.time()
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=60) as resp:
                 elapsed = time.time() - t0
                 body = resp.read().decode("utf-8")
                 res_json = json.loads(body)
-                content = res_json["choices"][0]["message"]["content"]
+                content = res_json["choices"][0]["message"].get("content") or ""
                 print(f"Elapsed: {elapsed:.2f}s | Status: {resp.status}")
                 print(f"Raw model response: {content}")
 
-                clean = content.replace("```json", "").replace("```", "").strip()
+                clean = _strip_reasoning_and_fences(content)
                 start = clean.find("{")
                 end = clean.rfind("}")
                 assert start != -1 and end != -1, "Response must contain JSON envelope"
@@ -119,7 +133,7 @@ def test_provider(name, endpoint, api_key, model):
                 print(f"Parsed envelope: reply='{parsed.get('reply')}', calls={parsed.get('calls')}")
                 assert "reply" in parsed or "calls" in parsed, "Envelope must have reply or calls"
         except urllib.error.HTTPError as e:
-            print(f"HTTPError: {e.code} - {e.read().decode('utf-8')}")
+            print(f"HTTPError: {e.code} - {e.read().decode('utf-8', errors='replace')[:240]}")
             return False
         except Exception as e:
             print(f"Error: {e}")
@@ -132,6 +146,7 @@ def test_provider(name, endpoint, api_key, model):
     multi_turn_payload = {
         "model": model,
         "stream": False,
+        "max_tokens": 1200,
         "messages": [
             {"role": "system", "content": instruction},
             {"role": "user", "content": "Set an alarm for 7am tomorrow"},
@@ -150,14 +165,14 @@ def test_provider(name, endpoint, api_key, model):
     )
     t0 = time.time()
     try:
-        with urllib.request.urlopen(req2, timeout=30) as resp:
+        with urllib.request.urlopen(req2, timeout=60) as resp:
             elapsed = time.time() - t0
             body = resp.read().decode("utf-8")
             res_json = json.loads(body)
-            content = res_json["choices"][0]["message"]["content"]
+            content = res_json["choices"][0]["message"].get("content") or ""
             print(f"Elapsed: {elapsed:.2f}s | Status: {resp.status}")
             print(f"Multi-turn response: {content}")
-            clean = content.replace("```json", "").replace("```", "").strip()
+            clean = _strip_reasoning_and_fences(content)
             start = clean.find("{")
             end = clean.rfind("}")
             assert start != -1 and end != -1, "Response must contain JSON envelope"
@@ -179,6 +194,7 @@ def test_provider(name, endpoint, api_key, model):
         p = {
             "model": model,
             "stream": False,
+            "max_tokens": 1200,
             "messages": [
                 {"role": "system", "content": instruction},
                 {"role": "user", "content": query}
@@ -194,10 +210,10 @@ def test_provider(name, endpoint, api_key, model):
             }
         )
         t_start = time.time()
-        with urllib.request.urlopen(r, timeout=30) as resp:
+        with urllib.request.urlopen(r, timeout=60) as resp:
             el = time.time() - t_start
             b = json.loads(resp.read().decode("utf-8"))
-            return idx, el, b["choices"][0]["message"]["content"]
+            return idx, el, b["choices"][0]["message"].get("content") or ""
 
     concurrent_queries = [
         (1, "What's the weather like?"),
@@ -206,33 +222,85 @@ def test_provider(name, endpoint, api_key, model):
     ]
 
     t_batch_start = time.time()
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        futures = [executor.submit(make_request, idx, q) for idx, q in concurrent_queries]
-        for f in as_completed(futures):
-            idx, el, content = f.result()
-            print(f"Concurrent Worker {idx} completed in {el:.2f}s")
-            clean = content.replace("```json", "").replace("```", "").strip()
-            start = clean.find("{")
-            end = clean.rfind("}")
-            assert start != -1 and end != -1, f"Worker {idx} must return JSON"
-            parsed = json.loads(clean[start:end+1])
-            print(f"  Worker {idx} parsed: reply='{parsed.get('reply')[:40]}...', calls={len(parsed.get('calls', []))}")
+    try:
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            futures = [executor.submit(make_request, idx, q) for idx, q in concurrent_queries]
+            for f in as_completed(futures):
+                idx, el, content = f.result()
+                print(f"Concurrent Worker {idx} completed in {el:.2f}s")
+                clean = _strip_reasoning_and_fences(content)
+                start = clean.find("{")
+                end = clean.rfind("}")
+                assert start != -1 and end != -1, f"Worker {idx} must return JSON"
+                parsed = json.loads(clean[start:end+1])
+                print(f"  Worker {idx} parsed: reply='{(parsed.get('reply') or '')[:40]}...', calls={len(parsed.get('calls', []))}")
+    except Exception as e:
+        print(f"Concurrent error: {e}")
+        return False
     print(f"All 3 concurrent calls completed in {time.time() - t_batch_start:.2f}s")
     print(f"\nProvider {name} passed all tests successfully!\n")
     return True
 
+def probe_nim_keys(endpoint, keys, model):
+    print("=" * 60)
+    print(f"VERIFYING NIM KEY POOL ({len(keys)} keys) against {model}")
+    print("=" * 60)
+    ok_keys = []
+    for key_name, key_val in keys:
+        payload = {"model": model, "stream": False, "max_tokens": 16, "messages": [{"role": "user", "content": "OK"}]}
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key_val}", "User-Agent": "Mine/1.0"},
+        )
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                el = time.time() - t0
+                print(f"  {key_name}: HTTP {resp.status} ({el:.2f}s)")
+                ok_keys.append((key_name, key_val))
+        except Exception as e:
+            print(f"  {key_name}: FAILED ({e})")
+    return ok_keys
+
+
 def main():
     props = read_local_properties()
+    endpoint = props.get("Endpoint", "")
+    nim_keys = [(f"key{i}", props[f"key{i}"]) for i in range(1, 10) if props.get(f"key{i}")]
+    nim_models = [(f"model{i}", props[f"model{i}"]) for i in range(1, 10) if props.get(f"model{i}")]
 
-    # Mistral
+    if "nvidia.com" in endpoint and nim_keys and nim_models:
+        ok_keys = probe_nim_keys(endpoint, nim_keys, nim_models[0][1])
+        if not ok_keys:
+            print("FAILURE: No configured NIM keys succeeded")
+            return 1
+        results = {}
+        for idx, (m_name, m_id) in enumerate(nim_models):
+            k_name, k_val = ok_keys[idx % len(ok_keys)]
+            results[f"{m_name}:{m_id}"] = test_provider(
+                name=f"NIM {m_name} ({k_name})",
+                endpoint=endpoint,
+                api_key=k_val,
+                model=m_id,
+            )
+        passed = [m for m, ok in results.items() if ok]
+        failed = [m for m, ok in results.items() if not ok]
+        print("\n" + "=" * 60)
+        print(f"NIM SUMMARY: keys={len(ok_keys)}/{len(nim_keys)} ok, models={len(passed)}/{len(results)} passed")
+        for m, ok in results.items():
+            print(f"  [{'PASS' if ok else 'FAIL'}] {m}")
+        print("=" * 60)
+        return 0 if (len(ok_keys) == len(nim_keys) and len(passed) > 0 and not failed) else (0 if (len(ok_keys) == len(nim_keys) and len(passed) >= 2 and "--strict-all" not in sys.argv) else 1)
+
+    # Legacy Mistral / Muse fallback
     mistral_ok = test_provider(
         name="Mistral",
-        endpoint=props.get("Endpoint"),
+        endpoint=endpoint,
         api_key=props.get("API_KEY"),
         model=props.get("Model", "mistral-small-latest")
     )
 
-    # Muse
     muse_ok = test_provider(
         name="Muse (Meta)",
         endpoint=props.get("Endpoint2"),

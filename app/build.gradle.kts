@@ -26,10 +26,20 @@ val localProps = Properties().also { props ->
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { stream -> props.load(stream) }
 }
-val liveApiKey: String = localProps.getProperty("API_KEY")?.trim().orEmpty()
-val liveEndpoint: String = localProps.getProperty("Endpoint")?.trim()
+val liveKeyOverride: String = providers.gradleProperty("liveKeyProp").orNull?.trim().orEmpty()
+val liveModelOverride: String = providers.gradleProperty("liveModelProp").orNull?.trim().orEmpty()
+val liveApiKey: String = sequenceOf(liveKeyOverride, "API_KEY", "key1", "key2", "key3", "key4", "key5", "key6")
+    .filter { it.isNotEmpty() }
+    .mapNotNull { localProps.getProperty(it)?.trim()?.takeIf { v -> v.isNotEmpty() } }
+    .firstOrNull()
+    .orEmpty()
+val liveEndpoint: String = localProps.getProperty("Endpoint")?.trim()?.takeIf { it.isNotEmpty() }
     ?: "https://api.mistral.ai/v1/chat/completions"
-val liveModel: String = localProps.getProperty("Model")?.trim() ?: "mistral-small-latest"
+val liveModel: String = sequenceOf(liveModelOverride, "Model", "model2", "model3", "model1", "model4", "model5")
+    .filter { it.isNotEmpty() }
+    .mapNotNull { localProps.getProperty(it)?.trim()?.takeIf { v -> v.isNotEmpty() } }
+    .firstOrNull()
+    ?: "mistral-small-latest"
 
 val onnxRuntimeVersion = "1.27.0"
 
@@ -128,9 +138,9 @@ val sherpaAar: File = run {
     val keepOwn = (project.findProperty("sherpaOwnOrt") as String?)?.toBoolean() == true
     if (keepOwn || !source.exists()) return@run source
     val targetSymVer = "VERS_$onnxRuntimeVersion"
-    val out = layout.buildDirectory.file("sherpa/sherpa-onnx-2.0.1-shared-ort-$onnxRuntimeVersion.aar").get().asFile
-    val buildFile = file("build.gradle.kts")
-    if (!out.exists() || out.lastModified() < source.lastModified() || out.lastModified() < buildFile.lastModified()) {
+    // Bump "-v1" if alignOrtVerneedInElf changes so active Windows daemons never hold locks on a rewritten AAR.
+    val out = layout.buildDirectory.file("sherpa/sherpa-onnx-2.0.1-shared-ort-$onnxRuntimeVersion-v1.aar").get().asFile
+    if (!out.exists() || out.lastModified() < source.lastModified()) {
         out.parentFile.mkdirs()
         val tmp = File(out.parentFile, out.name + ".tmp")
         ZipInputStream(source.inputStream().buffered()).use { zin ->
