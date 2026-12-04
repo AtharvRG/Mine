@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mine contributors
+// Part of Mine. See LICENSE in the repository root.
+
 package com.anchor.core.sensing
 
 import com.anchor.core.time.Clock
