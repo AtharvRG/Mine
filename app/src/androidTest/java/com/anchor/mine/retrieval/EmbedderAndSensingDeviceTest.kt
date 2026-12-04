@@ -13,13 +13,17 @@ import com.anchor.core.sensing.MotionAxis
 import com.anchor.core.sensing.Place
 import com.anchor.core.sensing.PlaceSignal
 import com.anchor.core.time.FakeClock
+import com.anchor.core.voice.ModelCatalog
 import com.anchor.mine.sensing.ContextSensingManager
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class EmbedderAndSensingDeviceTest {
@@ -51,6 +55,57 @@ class EmbedderAndSensingDeviceTest {
             "Unrelated domains (doctor vs tax) must have low cosine similarity (got $simUnrelated)",
             simUnrelated < 0.35f
         )
+    }
+
+    @Test
+    fun testOnnxEmbedder_MiniLmRealOrtInference_AndSwitchableLifecycle() = runBlocking {
+        val srcDir = File("/data/local/tmp/models/embed/minilm-l6")
+        assertTrue("MiniLM-L6 model weights must be staged under /data/local/tmp/models/embed/minilm-l6", srcDir.exists())
+        val dstDir = File(context.filesDir, "models/${ModelCatalog.EMBED_MINILM.installDir}").apply { mkdirs() }
+        for (name in ModelCatalog.EMBED_MINILM.requiredFiles) {
+            val src = File(srcDir, name)
+            val dst = File(dstDir, name)
+            assertTrue("Missing required MiniLM file: ${src.absolutePath}", src.exists())
+            if (!dst.exists() || dst.length() != src.length()) {
+                src.copyTo(dst, overwrite = true)
+            }
+        }
+
+        val switchable = SwitchableEmbedder(LiteRtEmbedder(context))
+        val switched = switchable.use(ModelCatalog.EMBED_MINILM, dstDir)
+        assertTrue("SwitchableEmbedder failed to activate MiniLM: ${switchable.lastError}", switched)
+        assertNull("OrtRuntime must initialize cleanly alongside sherpa-onnx", OrtRuntime.lastFailure)
+        assertNull("SwitchableEmbedder.lastError must be null after activation", switchable.lastError)
+        assertEquals(ModelCatalog.EMBED_MINILM.id, switchable.activeId)
+        assertEquals(ModelCatalog.embedVersion(ModelCatalog.EMBED_MINILM), switchable.version)
+        assertEquals(384, switchable.dim)
+
+        val t0 = System.currentTimeMillis()
+        val docs = switchable.embed(
+            listOf(
+                "doctor appointment scheduled for tomorrow morning",
+                "physician annual review and clinic checkup",
+                "irs tax filing deadline and accounting audit",
+            ),
+            Embedder.Kind.DOCUMENT,
+        )
+        val queries = switchable.embed(listOf("annual health checkup"), Embedder.Kind.QUERY)
+        val elapsedMs = System.currentTimeMillis() - t0
+
+        assertEquals(3, docs.size)
+        assertEquals(1, queries.size)
+        assertTrue("ONNX MiniLM embedding exceeded 10s bound (${elapsedMs}ms)", elapsedMs < 10_000L)
+
+        val simRelated = HybridRetriever.cosineSimilarity(docs[0], docs[1])
+        val simUnrelated = HybridRetriever.cosineSimilarity(docs[0], docs[2])
+        val simQueryHealth = HybridRetriever.cosineSimilarity(queries[0], docs[1])
+        val simQueryTax = HybridRetriever.cosineSimilarity(queries[0], docs[2])
+        assertTrue("Synonyms (doctor vs physician) cosine too low ($simRelated)", simRelated >= 0.35f)
+        assertTrue("Query ('annual health checkup') must rank clinic checkup ($simQueryHealth) above tax audit ($simQueryTax)", simQueryHealth > simQueryTax + 0.20f)
+        assertTrue("Synonym similarity ($simRelated) must exceed unrelated ($simUnrelated) by margin", simRelated > simUnrelated + 0.20f)
+
+        assertTrue("Switching back to fallback must succeed", switchable.use(null, null))
+        assertNull("activeId must clear back to fallback", switchable.activeId)
     }
 
     @Test

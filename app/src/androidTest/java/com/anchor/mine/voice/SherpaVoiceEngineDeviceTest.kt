@@ -32,13 +32,30 @@ class SherpaVoiceEngineDeviceTest {
         val tmpRoot = File("/data/local/tmp/models")
         if (tmpRoot.exists()) {
             modelsDir.mkdirs()
-            for (sub in listOf("vad", "stt", "tts")) {
+            for (sub in listOf("vad", "stt", "tts", "speaker")) {
                 val src = File(tmpRoot, sub)
                 val dst = File(modelsDir, sub)
                 if (src.exists()) {
-                    if (dst.exists()) dst.deleteRecursively()
-                    src.copyRecursively(dst, overwrite = true)
+                    copyMissingOrChanged(src, dst)
                 }
+            }
+        }
+    }
+
+    private fun copyMissingOrChanged(src: File, dst: File) {
+        if (src.isDirectory) {
+            if (!dst.exists()) dst.mkdirs()
+            val expected = src.listFiles()?.map { it.name }?.toSet().orEmpty()
+            dst.listFiles()?.forEach { child ->
+                if (child.name !in expected) child.deleteRecursively()
+            }
+            src.listFiles()?.forEach { child ->
+                copyMissingOrChanged(child, File(dst, child.name))
+            }
+        } else {
+            if (!dst.exists() || dst.length() != src.length()) {
+                dst.parentFile?.mkdirs()
+                src.copyTo(dst, overwrite = true)
             }
         }
     }
@@ -155,6 +172,69 @@ class SherpaVoiceEngineDeviceTest {
             assertNotNull("Fallback voiceprint extraction must succeed offline", fallback)
             assertEquals(1f, VoiceMatch.cosine(fallback!!, fallback), 0.01f)
         }
+    }
+
+    @Test
+    fun testNeuralSpeakerCamPlus_ExtractsStableEmbeddingsAndJudgesSpeakers() {
+        val paths = VoiceModelPaths.resolve(context)
+        assertNotNull(paths)
+        assertTrue("speaker/campplus.onnx must be staged in /data/local/tmp/models/speaker or filesDir", paths!!.speakerPresent)
+
+        engine = SherpaVoiceEngine.create(context, paths)
+        val voice = engine!!
+        assertTrue("Neural CAM++ speaker extractor must initialize when speaker/campplus.onnx exists", voice.isSpeakerExtractorAvailable)
+
+        val s1 = downsample24kTo16k(voice.synthesize("Remember to call the doctor tomorrow morning at nine.", sid = 0, speed = 1.0f))
+        val s2 = downsample24kTo16k(voice.synthesize("Pick up fresh coffee beans and bread on the way home.", sid = 0, speed = 1.0f))
+
+        val t0 = System.currentTimeMillis()
+        val emb1 = voice.extractSpeakerEmbeddingStrict(s1, 16_000)
+        val emb2 = voice.extractSpeakerEmbeddingStrict(s2, 16_000)
+        val elapsedMs = System.currentTimeMillis() - t0
+
+        assertNotNull("First neural CAM++ embedding must succeed", emb1)
+        assertNotNull("Second neural CAM++ embedding must succeed", emb2)
+        assertTrue("CAM++ embedding dim unexpectedly small (${emb1!!.size})", emb1.size >= 128)
+        assertEquals("Both utterances must produce equal CAM++ embedding dims", emb1.size, emb2!!.size)
+        assertTrue("CAM++ extraction for 2 utterances exceeded 10s (${elapsedMs}ms)", elapsedMs < 10_000L)
+
+        val sameVoiceSim = VoiceMatch.cosine(emb1, emb2)
+        assertTrue("Same-voice cross-sentence CAM++ similarity too low ($sameVoiceSim)", sameVoiceSim > 0.35f)
+
+        val speechMs = (s2.size * 1_000L) / 16_000L
+        val resSame = VoiceMatch.judge(
+            embedding = emb2,
+            print = emb1,
+            printRef = VoiceMatch.MODEL_NEURAL,
+            neuralAvailable = true,
+            speechMs = speechMs,
+            tLo = 0.25f,
+            tHi = 0.35f,
+        )
+        assertEquals("Same voice must be RECOGNISED", VoiceMatch.Verdict.RECOGNISED, resSame.verdict)
+        assertTrue("Neural verdict must be marked reliable", resSame.reliable)
+
+        val resIncompatible = VoiceMatch.judge(
+            embedding = emb2,
+            print = emb1,
+            printRef = VoiceMatch.MODEL_FALLBACK,
+            neuralAvailable = true,
+            speechMs = speechMs,
+            tLo = 0.25f,
+            tHi = 0.35f,
+        )
+        assertEquals("Fallback printRef must require re-enrollment under neural extractor", VoiceMatch.Verdict.NEEDS_REENROL, resIncompatible.verdict)
+
+        val multiSeg = voice.embeddingForSegments(
+            listOf(
+                com.anchor.core.ambient.VadSegment(0L, s1, 16_000),
+                com.anchor.core.ambient.VadSegment(s1.size.toLong(), s2, 16_000),
+            ),
+            VoiceMatch.MODEL_NEURAL,
+            sampleRate = 16_000,
+        )
+        assertNotNull("Multi-segment neural pooling must succeed", multiSeg)
+        assertTrue("Pooled x-vector must align closely with constituent utterances", VoiceMatch.cosine(multiSeg!!, emb1) > 0.55f)
     }
 
     private fun downsample24kTo16k(samples: FloatArray): FloatArray {
