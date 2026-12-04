@@ -18,10 +18,12 @@ import com.anchor.core.models.Reminder
 import com.anchor.mine.MineApp
 import com.anchor.mine.alarms.AlarmReceiver
 import com.anchor.mine.alarms.AndroidAlarmScheduler
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -57,9 +59,11 @@ class QuickCaptureDeviceTest {
     fun teardown() = runBlocking {
         val storage = (context.applicationContext as MineApp).sharedStorage.await()
         val scheduler = AndroidAlarmScheduler(context)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         reminderIds.forEach {
             storage.deleteReminder(it)
             scheduler.cancel(it)
+            manager.cancel(it.hashCode())
         }
     }
 
@@ -100,6 +104,53 @@ class QuickCaptureDeviceTest {
             CaptureNotifications.RESULT_KEY,
             reply!!.remoteInputs!!.single().resultKey
         )
+    }
+
+    @Test
+    fun fallbackNotification_CarriesSilenceAndReplyActions() = runBlocking {
+        val app = context.applicationContext as MineApp
+        val originalDeferred = app.sharedStorage
+        val realStorage = originalDeferred.await()
+
+        val id = "qfallback_${UUID.randomUUID().toString().take(8)}"
+        reminderIds += id
+        realStorage.saveReminder(
+            Reminder(id, "Fallback reply test", System.currentTimeMillis() + 60_000L, tier = AlarmTier.ALARM)
+        )
+
+        val failed = CompletableDeferred<com.anchor.core.storage.Storage>()
+        failed.completeExceptionally(IllegalStateException("Injected storage failure for fallback notification action test"))
+        app.sharedStorage = failed
+        try {
+            fireReminder(id, "Fallback reply test")
+            val posted = awaitNotification(id.hashCode())
+            assertNotNull("Fallback notification was not posted for id=${id.hashCode()}", posted)
+
+            val actions = posted!!.actions ?: emptyArray()
+            assertTrue(
+                "Fallback notification must fit Android's 3-button limit; actions=${actions.map { it.title }}",
+                actions.size <= 3
+            )
+            assertTrue(
+                "Fallback ALARM notification must carry Silence action; actions=${actions.map { it.title }}",
+                actions.any { it.title?.toString() == "Silence" }
+            )
+            val reply = actions.firstOrNull { it.remoteInputs?.isNotEmpty() == true }
+            assertNotNull(
+                "Fallback notification must preserve inline Reply action; actions=${actions.map { it.title }}",
+                reply
+            )
+            assertFalse(
+                "Fallback title must distinguish fallback path",
+                posted.extras.getString(android.app.Notification.EXTRA_TITLE).isNullOrBlank()
+            )
+            assertEquals(
+                CaptureNotifications.RESULT_KEY,
+                reply!!.remoteInputs!!.single().resultKey
+            )
+        } finally {
+            app.sharedStorage = originalDeferred
+        }
     }
 
     /**
