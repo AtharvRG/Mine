@@ -48,7 +48,7 @@ class CallNudgeActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val app = appContext as? MineApp ?: return@launch
-                val storage = app.sharedStorage.await()
+                val storage = app.ensureStorageInitialized().await()
 
                 when (action) {
                     ACTION_EVALUATE_CALL_NUDGE -> {

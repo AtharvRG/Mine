@@ -70,7 +70,7 @@ class CallStateReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val app = appContext as? MineApp ?: return@launch
-                val storage = app.sharedStorage.await()
+                val storage = app.ensureStorageInitialized().await()
 
                 // Dark-ship and user setting guards
                 val flagEnabled = storage.getSetting("flag.call_nudge") == "1" || storage.getSetting("flag.call_nudges") == "1"

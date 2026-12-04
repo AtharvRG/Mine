@@ -47,7 +47,7 @@ class QuickCaptureReceiver : BroadcastReceiver() {
                 // started by MineApp. The reply is simply dropped in that case; the notification
                 // stays as it was, so the user can try again.
                 val app = appContext as? MineApp ?: return@launch
-                val storage = app.sharedStorage.await()
+                val storage = app.ensureStorageInitialized().await()
 
                 val via = if (notificationId == QuickCapture.CAPTURE_NOTIFICATION_ID) com.anchor.core.ui.MessageAttrs.VIA_CAPTURE
                 else com.anchor.core.ui.MessageAttrs.VIA_NOTIFICATION

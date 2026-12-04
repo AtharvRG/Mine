@@ -26,7 +26,7 @@ class QuoteAlarmReceiver : BroadcastReceiver() {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val storage = app.sharedStorage.await()
+                val storage = app.ensureStorageInitialized().await()
                 val prepareSetting = storage.getSetting("prepare_next_quote_early") ?: "true"
                 if (prepareSetting.lowercase(Locale.US) == "true") {
                     val ep = storage.getSetting("ep") ?: ""

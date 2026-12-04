@@ -144,7 +144,7 @@ object NotificationReader {
             scope.launch {
                 val saved = runCatching {
                     val app = context.applicationContext as? MineApp ?: return@runCatching false
-                    val storage = app.sharedStorage.await()
+                    val storage = app.ensureStorageInitialized().await()
                     NotificationSuggestionWriter(storage) { System.currentTimeMillis() }.save(suggestion) != null
                 }.getOrDefault(false)
                 if (saved) {

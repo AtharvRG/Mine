@@ -53,7 +53,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
 
         scope.launch {
             try {
-                val storage = app?.sharedStorage?.await() ?: return@launch
+                val storage = app?.ensureStorageInitialized()?.await() ?: return@launch
                 val scheduler = AndroidAlarmScheduler(context)
                 val now = System.currentTimeMillis()
 
