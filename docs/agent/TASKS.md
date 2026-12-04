@@ -1,7 +1,7 @@
 # TASKS (one at a time, smallest first). Status: [ ] open, [~] in progress, [x] done+reviewed
 Specs for R1-R10: docs/agent/work/session1-remediation-spec.md. Read the task's section before starting.
 
-## Comprehensive Audit, X-Vector Calibration, ONNX/Shader Optimization, Phosphor Icons & Verification (2026-12-02)
+## Comprehensive Audit, X-Vector Calibration, ONNX/Shader Optimization, Phosphor Icons & Verification (2026-12-02 / 2026-12-04)
 [x] Permissions, Haptics & Biometric Alignment (D-227)
     [x] Keep `Motion.kt` haptics, alarm vibration, `VIBRATE` and `USE_BIOMETRIC`; harden `MainActivity.showBiometricPrompt` failure handling and update `CLAUDE.md`, `ManifestPermissionTest`, and `DECISIONS.md`.
 [x] X-Vector Enrollment, CAM++ Conditioning & 4-Band Match Telemetry
@@ -19,10 +19,13 @@ Specs for R1-R10: docs/agent/work/session1-remediation-spec.md. Read the task's 
     [x] Rewrite 9 Compose UI `androidTest` files + `TestMineHarness.kt` and stabilize device instrumentation tests (alarm/vibration alignment, stale timestamps, `@After` alarm/state/singleton cleanup, soft-deleted FTS node join, scroll-to-node, single-intent deep link isolation, `<= 3` notification action check).
     [x] Connected Gate pre-review-edit baseline (`:app:connectedDebugAndroidTestVerify`): **154/154 passed** (`0` failed, `0` skipped; XML source, D-123) + clean live launch/gfxinfo/`force-stop` checks on `moto g73 5G`.
     [x] Post-final-edit offline & R8 verification (`exit 0`): `:core:test` **846/846**, `:app:testDebugUnitTest` **60/60**, `:app:compileDebugAndroidTestKotlin`, `:app:lintDebug` (**0 errors**, 124 non-error items), `:app:connectedGateFixtures` (**4/4**), `:app:assembleDebug`, `:app:compileReleaseKotlin`, `:app:minifyReleaseWithR8`.
-[ ] Follow-ups (Pending Device Reconnection / Noticed):
-    [ ] Re-run `:app:connectedDebugAndroidTest` + `:app:connectedDebugAndroidTestVerify` once `moto g73 5G` reconnects to confirm the 6 post-review-edit files (`AlarmReceiver` 3-action trim, `QuickCaptureDeviceTest` `<= 3` check, `BootReceiverTest`/`ProviderDeepLinkTest`/`SherpaVoiceEngineDeviceTest` cleanup guards, `Files.move` AAR build) on hardware.
-    [ ] `ReminderActionReceiver.kt:56`: switch `app?.sharedStorage?.await()` to `app?.ensureStorageInitialized()?.await()` for cold-process notification actions after failed DB init.
-    [ ] Sign release APK once `RELEASE_STORE_FILE` is configured in `local.properties` (`P0-2`); run `-PliveTests` with network credentials, physical CAM++ speaker model benchmark once `/data/local/tmp/models/speaker/campplus.onnx` is staged, and user-approved reboot alarm check (`adb-checks`).
+[x] Post-Review Re-Verification, Receiver Recovery & Exhaustive Hardware Gate (2026-12-04)
+    [x] Re-run `:app:connectedDebugAndroidTest` + `:app:connectedDebugAndroidTestVerify` on `moto g73 5G` (USB `ZD2229P46Y`): **157/157 passed** (`0` failed, `0` skipped, XML, `283.68s`), confirming the 6 post-review edits plus 3 new hardware tests (`QuickCaptureDeviceTest.fallbackNotification_CarriesSilenceAndReplyActions` & 2 `SherpaVoiceEngineDeviceTest` VAD/edge/6x-inference stress tests).
+    [x] Switch 6 unlocked BroadcastReceivers/listeners (`ReminderActionReceiver.kt:56`, `QuickCaptureReceiver.kt:50`, `QuoteAlarmReceiver.kt:29`, `CallNudgeActionReceiver.kt:51`, `CallStateReceiver.kt:73`, `NotificationReader.kt:147`) from `sharedStorage.await()` to `ensureStorageInitialized().await()` for cold-start storage failure recovery.
+    [x] Full offline/lint/R8 pass (`exit 0`, `--max-workers=1`): `:core:check` **846/846**, `:app:test` **60/60**, `:app:connectedGateFixtures` **4/4**, `:app:lintDebug` (**0 errors**, 4 expected `SCHEDULE_EXACT_ALARM` warnings), `:app:lintRelease` (**0 errors**, 4 expected warnings), `:app:compileReleaseKotlin`, `:app:minifyReleaseWithR8` (2 DEX, zero `LIVE_API_KEY` leak, verified ELF `VERS_1.27.0` alignment inside `app-debug.apk`).
+    [x] Live device checks & `@LiveTest` probe: cold launch (`1991ms`), Doze `force-idle`/`unforce` alarm verification, `force-stop` reconcile, steady-state `gfxinfo` (0 jank, 6ms UI / 3ms GPU), live screenshot, `test_live_models.py` (`Mistral` HTTP 402 `billing_no_api_budget_configured`, `Muse` `Endpoint2` **PASSED 100%**).
+[ ] Remaining External/Hardware Prerequisites (User/Credential/Model Gated):
+    [ ] Sign release APK once `RELEASE_STORE_FILE` is configured in `local.properties` (`P0-2`); fund/update `API_KEY` in `local.properties` to run `@LiveTest` (`O1SetAlarmLiveTest`, `LiveSmoke15Test`); stage `speaker/campplus.onnx` under `/data/local/tmp/models/speaker/` for hardware CAM++ benchmarking; run user-approved physical reboot alarm check (`adb-checks`).
 
 ## Chat, Day, Edit, Origin, Embedder & Voice-Check Release (`mine-release-2026-11-28`)
 [x] Apply 65 files from `CHANGED_FILES.txt` in `C:\Users\Banespire\Downloads\New folder\mine-release-2026-11-28`
