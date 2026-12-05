@@ -637,9 +637,10 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                 val e = com.anchor.core.voice.ModelCatalog.byId(action.id)
                 viewModelScope.launch(Dispatchers.IO) {
                     // Stop using it before its files go, so no call is reading a deleted model.
-                    if (e?.embed != null && g.embedder.activeId == e.id) {
+                    val activePref = _state.value.engine.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER]?.trim()
+                    val wasActiveEmbedder = e?.embed != null && (g.embedder.activeId == e.id || activePref == e.id)
+                    if (wasActiveEmbedder) {
                         g.activateEmbedder(null)
-                        engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER, ""))
                     }
                     if (e?.kind == com.anchor.core.voice.ModelAssetKind.LLM) {
                         // Close the runtime first (it waits for a reply in progress), so nothing reads a deleted file.
@@ -657,6 +658,21 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                         com.anchor.mine.voice.SherpaVoiceEngine.reload(app)
                     }
                     g.modelManager.delete(action.id)
+                    if (wasActiveEmbedder) {
+                        val fallbackDefault = com.anchor.core.voice.ModelCatalog.selectDefaultEmbedder(null) {
+                            it.id != action.id && g.modelManager.isInstalled(it)
+                        }
+                        if (fallbackDefault != null && g.activateEmbedder(fallbackDefault.id)) {
+                            engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER, fallbackDefault.id))
+                            engine(UiAction.SetPref("ui.models.embedder_error", ""))
+                        } else {
+                            val err = if (fallbackDefault != null) g.embedder.lastError.orEmpty() else ""
+                            g.activateEmbedder(null)
+                            engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER, ""))
+                            engine(UiAction.SetPref("ui.models.embedder_error", err))
+                        }
+                        g.startReindex()
+                    }
                     refreshPlatform()
                     showToast("Deleted")
                 }
@@ -1044,7 +1060,8 @@ class MineStore(application: Application) : AndroidViewModel(application) {
         AmbientForegroundService.refresh(app)
         val prefs = _state.value.engine.profile.prefs
         when {
-            entry.embed != null && prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER].isNullOrBlank() -> activateModel(entry.id)
+            entry.embed != null &&
+                (prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER].isNullOrBlank() || g.embedder.activeId == null) -> activateModel(entry.id)
             entry.kind == com.anchor.core.voice.ModelAssetKind.TTS && prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS].isNullOrBlank() -> activateModel(entry.id)
             entry.kind == com.anchor.core.voice.ModelAssetKind.LLM &&
                 prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_LLM].let { cur -> cur.isNullOrBlank() || com.anchor.core.voice.ModelCatalog.byId(cur)?.let { g.modelManager.isInstalled(it) } != true } ->
@@ -1207,7 +1224,10 @@ class MineStore(application: Application) : AndroidViewModel(application) {
             val ok = if (verifyOnly) c.runVerify(tmp, passphrase) else c.runImport(tmp, passphrase)
             val msg = c.state.value.result ?: if (ok) "Done." else "That didn't work."
             setBackup(false, if (!ok && msg.contains("tag", true)) "Wrong passphrase, or the file is damaged." else msg, !ok)
-            if (ok && !verifyOnly) engine(UiAction.ReloadStorage)
+            if (ok && !verifyOnly) {
+                engine(UiAction.ReloadStorage)
+                viewModelScope.launch(Dispatchers.IO) { graph?.syncEmbedderFromStorage() }
+            }
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
             setBackup(false, "Couldn't read that backup: ${e.message ?: e.javaClass.simpleName}", true)

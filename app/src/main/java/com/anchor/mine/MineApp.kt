@@ -157,7 +157,12 @@ class MineApp : Application() {
                 val storage = AndroidStorage(db)
                 val exportManager = com.anchor.mine.export.AndroidExportManager(
                     this@MineApp, db, key,
-                    scheduler = com.anchor.mine.alarms.AndroidAlarmScheduler(this@MineApp)
+                    scheduler = com.anchor.mine.alarms.AndroidAlarmScheduler(this@MineApp),
+                    activeEmbedderProvider = {
+                        if (appGraph.isCompleted && appGraph.getCompletionExceptionOrNull() == null) {
+                            appGraph.getCompleted().embedder
+                        } else null
+                    }
                 )
 
                 // P1-01 (Patch C): Initialize singleton AppGraph process graph

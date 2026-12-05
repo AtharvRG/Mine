@@ -32,8 +32,10 @@ class EmbedderAndSensingDeviceTest {
         get() = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun testLiteRtEmbedder_SemanticSimilarity_HighForSynonyms_LowForUnrelated() = runBlocking {
-        val embedder = LiteRtEmbedder(context)
+    fun testSemanticProjectionEmbedder_SemanticSimilarity_HighForSynonyms_LowForUnrelated() = runBlocking {
+        val embedder = SemanticProjectionEmbedder()
+        assertEquals(SemanticProjectionEmbedder.HASH_VERSION, embedder.version)
+        assertEquals(256, embedder.dim)
 
         val docText1 = "doctor appointment scheduled for tomorrow morning"
         val docText2 = "physician annual review and clinic checkup"
@@ -58,6 +60,95 @@ class EmbedderAndSensingDeviceTest {
     }
 
     @Test
+    fun testOnnxEmbedder_GraniteSmallR2RealOrtInference_AndDefaultSelectionLifecycle() = runBlocking {
+        val stagedDir = File("/data/local/tmp/models/embed/granite-small-r2")
+        assertTrue(
+            "Granite Small R2 weights must be staged under /data/local/tmp/models/embed/granite-small-r2",
+            stagedDir.exists()
+        )
+        for (name in ModelCatalog.EMBED_GRANITE_SMALL_R2.requiredFiles) {
+            val f = File(stagedDir, name)
+            assertTrue("Missing required Granite Small R2 file: ${f.absolutePath}", f.isFile && f.length() > 0L)
+        }
+
+        val resolvedDir = com.anchor.mine.models.ModelManager.resolveInstalledDir(
+            context,
+            ModelCatalog.EMBED_GRANITE_SMALL_R2
+        )
+        assertNotNull("ModelManager.resolveInstalledDir must locate Granite Small R2", resolvedDir)
+        if (File("/data/local/tmp/models/tts/kokoro/espeak-ng-data").isDirectory) {
+            assertNotNull(
+                "ModelManager.resolveInstalledDir must support directory entries like espeak-ng-data",
+                com.anchor.mine.models.ModelManager.resolveInstalledDir(context, ModelCatalog.TTS_KOKORO)
+            )
+        }
+
+        val defaultSelected = ModelCatalog.selectDefaultEmbedder(null) { entry ->
+            com.anchor.mine.models.ModelManager.resolveInstalledDir(context, entry) != null
+        }
+        assertEquals(ModelCatalog.DEFAULT_EMBEDDER, defaultSelected)
+
+        val switchable = SwitchableEmbedder(SemanticProjectionEmbedder())
+        val switched = switchable.use(ModelCatalog.EMBED_GRANITE_SMALL_R2, resolvedDir!!)
+        assertTrue("SwitchableEmbedder failed to activate Granite Small R2: ${switchable.lastError}", switched)
+        assertNull("OrtRuntime must initialize cleanly alongside sherpa-onnx", OrtRuntime.lastFailure)
+        assertNull("SwitchableEmbedder.lastError must be null after Granite activation", switchable.lastError)
+        assertEquals(ModelCatalog.EMBED_GRANITE_SMALL_R2.id, switchable.activeId)
+        assertEquals(ModelCatalog.embedVersion(ModelCatalog.EMBED_GRANITE_SMALL_R2), switchable.version)
+        assertEquals(384, switchable.dim)
+
+        val t0 = System.currentTimeMillis()
+        val docs = switchable.embed(
+            listOf(
+                "doctor appointment scheduled for tomorrow morning",
+                "physician annual review and clinic checkup",
+                "irs tax filing deadline and accounting audit",
+            ),
+            Embedder.Kind.DOCUMENT,
+        )
+        val queries = switchable.embed(listOf("annual health checkup"), Embedder.Kind.QUERY)
+        val elapsedMs = System.currentTimeMillis() - t0
+
+        assertEquals(3, docs.size)
+        assertEquals(1, queries.size)
+        assertEquals(384, docs[0].dim)
+        assertEquals(384, queries[0].dim)
+        assertTrue("ONNX Granite Small R2 embedding exceeded 10s bound (${elapsedMs}ms)", elapsedMs < 10_000L)
+
+        val simRelated = HybridRetriever.cosineSimilarity(docs[0], docs[1])
+        val simUnrelated = HybridRetriever.cosineSimilarity(docs[0], docs[2])
+        val simQueryHealth = HybridRetriever.cosineSimilarity(queries[0], docs[1])
+        val simQueryTax = HybridRetriever.cosineSimilarity(queries[0], docs[2])
+
+        android.util.Log.i(
+            "GraniteR2DeviceTest",
+            "Granite-Small-R2: elapsed=${elapsedMs}ms simRelated=$simRelated simUnrelated=$simUnrelated qHealth=$simQueryHealth qTax=$simQueryTax"
+        )
+
+        // ModernBERT / Granite R2 CLS vectors inhabit an anisotropic cosine range (~0.72 unrelated vs ~0.80-0.89 related,
+        // matching the float32 ONNX reference). Rank separation is preserved across semantic queries.
+        assertTrue("Granite synonyms (doctor vs physician) cosine too low ($simRelated)", simRelated >= 0.70f)
+        assertTrue(
+            "Granite query ('annual health checkup') must rank clinic checkup ($simQueryHealth) above tax audit ($simQueryTax)",
+            simQueryHealth > simQueryTax + 0.10f
+        )
+        assertTrue(
+            "Granite synonym similarity ($simRelated) must exceed unrelated ($simUnrelated) by margin",
+            simRelated > simUnrelated + 0.04f
+        )
+
+        // Switching to staged MiniLM and back to fallback must succeed without ORT session leaks.
+        val miniDir = com.anchor.mine.models.ModelManager.resolveInstalledDir(context, ModelCatalog.EMBED_MINILM)
+        assertNotNull("MiniLM weights must be staged under /data/local/tmp/models/embed/minilm-l6", miniDir)
+        assertTrue("Switching Granite R2 -> MiniLM failed: ${switchable.lastError}", switchable.use(ModelCatalog.EMBED_MINILM, miniDir!!))
+        assertEquals(ModelCatalog.EMBED_MINILM.id, switchable.activeId)
+        assertTrue("Switching back to fallback must succeed", switchable.use(null, null))
+        assertNull("activeId must clear back to fallback", switchable.activeId)
+        assertEquals(SemanticProjectionEmbedder.HASH_VERSION, switchable.version)
+        assertEquals(256, switchable.dim)
+    }
+
+    @Test
     fun testOnnxEmbedder_MiniLmRealOrtInference_AndSwitchableLifecycle() = runBlocking {
         val srcDir = File("/data/local/tmp/models/embed/minilm-l6")
         assertTrue("MiniLM-L6 model weights must be staged under /data/local/tmp/models/embed/minilm-l6", srcDir.exists())
@@ -71,7 +162,7 @@ class EmbedderAndSensingDeviceTest {
             }
         }
 
-        val switchable = SwitchableEmbedder(LiteRtEmbedder(context))
+        val switchable = SwitchableEmbedder(SemanticProjectionEmbedder())
         val switched = switchable.use(ModelCatalog.EMBED_MINILM, dstDir)
         assertTrue("SwitchableEmbedder failed to activate MiniLM: ${switchable.lastError}", switched)
         assertNull("OrtRuntime must initialize cleanly alongside sherpa-onnx", OrtRuntime.lastFailure)

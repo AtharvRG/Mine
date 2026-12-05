@@ -372,7 +372,22 @@ object ModelCatalog {
         LLM_QWEN_1_5B, LLM_DEEPSEEK_R1_1_5B, LLM_PHI4_MINI, LLM_QWEN_0_5B, LLM_GEMMA, LLM_GRANITE,
     )
 
+    /** Default on-device search embedder family (D-078: downloaded/staged on demand, never bundled). */
+    val DEFAULT_EMBEDDER: Entry = EMBED_GRANITE_SMALL_R2
+    val DEFAULT_EMBEDDER_CHAIN: List<Entry> = listOf(EMBED_GRANITE_SMALL_R2, EMBED_GRANITE_R2)
+
     fun byId(id: String): Entry? = ALL.firstOrNull { it.id == id }
+
+    /**
+     * Picks which downloaded/staged embedder to activate: honors [chosenId] when it refers to an
+     * installed embedder, otherwise selects the first installed Granite R2 model from
+     * [DEFAULT_EMBEDDER_CHAIN], or null when only the built-in semantic projection is available.
+     */
+    fun selectDefaultEmbedder(chosenId: String?, isInstalled: (Entry) -> Boolean): Entry? {
+        val explicit = chosenId?.trim()?.takeIf { it.isNotEmpty() }?.let { byId(it) }?.takeIf { it.embed != null }
+        if (explicit != null && isInstalled(explicit)) return explicit
+        return DEFAULT_EMBEDDER_CHAIN.firstOrNull(isInstalled)
+    }
 
     /** Settings: which embedder and which TTS engine are active. */
     const val KEY_ACTIVE_EMBEDDER = "ui.models.embedder"

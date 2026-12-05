@@ -52,6 +52,8 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
     private val _state = MutableStateFlow<Map<String, ModelUi>>(emptyMap())
     val state: StateFlow<Map<String, ModelUi>> = _state.asStateFlow()
     private val json = Json { ignoreUnknownKeys = true }
+    @Volatile private var lastActiveEmbedder: String? = null
+    @Volatile private var lastActiveTts: String? = null
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -63,29 +65,28 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
 
     fun dirOf(e: ModelCatalog.Entry) = File(root, e.installDir)
 
-    fun isInstalled(e: ModelCatalog.Entry): Boolean {
-        val dir = dirOf(e)
-        // Models side-loaded before the manager existed have no marker but all their files.
-        // Embedders and chat models only count once verified (marker written last).
-        val needsMarker = e.kind == ModelAssetKind.EMBED || e.kind == ModelAssetKind.LLM || e.source is ModelCatalog.Source.Manifest
-        return e.requiredFiles.all { File(dir, it).exists() } && (File(dir, MARKER).exists() || !needsMarker)
-    }
+    fun resolveInstalledDir(e: ModelCatalog.Entry): File? = resolveInstalledDir(context, e)
 
-    fun refresh(activeEmbedder: String? = null, activeTts: String? = null) {
+    fun isInstalled(e: ModelCatalog.Entry): Boolean = resolveInstalledDir(e) != null
+
+    fun refresh(activeEmbedder: String? = lastActiveEmbedder, activeTts: String? = lastActiveTts) {
+        lastActiveEmbedder = activeEmbedder
+        lastActiveTts = activeTts
         val activeLlm = com.anchor.mine.provider.OnDeviceModels.activeId(context)
         _state.update { cur ->
             ModelCatalog.ALL.associate { e ->
                 val prev = cur[e.id]
                 val downloading = jobs[e.id]?.isActive == true
+                val installedDir = resolveInstalledDir(e)
                 e.id to ModelUi(
                     state = when {
                         downloading -> "downloading"
-                        isInstalled(e) -> "ready"
+                        installedDir != null -> "ready"
                         prev?.state == "failed" -> "failed"
                         else -> "absent"
                     },
                     progress = if (downloading) prev?.progress ?: 0f else 0f,
-                    bytesOnDisk = if (isInstalled(e)) sizeOf(dirOf(e)) else 0L,
+                    bytesOnDisk = if (installedDir != null) sizeOf(installedDir) else 0L,
                     error = if (downloading) null else prev?.error,
                     active = e.id == activeEmbedder || e.id == activeTts || (e.kind == ModelAssetKind.LLM && e.id == activeLlm),
                 )
@@ -102,7 +103,12 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
         val e = ModelCatalog.byId(id) ?: return
         cancel(id)
         if (e.id == ModelCatalog.TTS_UNDERDOG_WOOF.id) com.anchor.mine.voice.woof.WoofTts.release()
-        dirOf(e).deleteRecursively()
+        val internalDir = dirOf(e)
+        internalDir.deleteRecursively()
+        if (hasStagedFiles(e)) {
+            internalDir.mkdirs()
+            runCatching { File(internalDir, STAGED_HIDDEN_MARKER).createNewFile() }
+        }
         if (e.kind.isVoice()) SherpaVoiceEngine.reload(context)
         refresh()
     }
@@ -147,6 +153,7 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
                         .onFailure { throw IOException(it.message ?: "woof_config.json can't be used") }
                 }
                 File(dir, MARKER).writeText("${e.id}\n${System.currentTimeMillis()}\n")
+                File(dir, STAGED_HIDDEN_MARKER).delete()
                 if (e.id == ModelCatalog.TTS_UNDERDOG_WOOF.id) com.anchor.mine.voice.woof.WoofTts.release()
                 if (e.kind.isVoice()) SherpaVoiceEngine.reload(context)
                 jobs.remove(id)
@@ -343,7 +350,31 @@ class ModelManager(private val context: Context, private val scope: CoroutineSco
 
     companion object {
         const val MARKER = ".complete"
+        private const val STAGED_HIDDEN_MARKER = ".staged_hidden"
+        private val STAGED_MODELS_ROOT = File("/data/local/tmp/models")
         /** Kept free beyond the download itself. */
         private const val SPACE_MARGIN = 300L * 1024 * 1024
+
+        private fun hasStagedFiles(e: ModelCatalog.Entry): Boolean {
+            if (!com.anchor.mine.BuildConfig.DEBUG) return false
+            val stagedDir = File(STAGED_MODELS_ROOT, e.installDir)
+            return e.requiredFiles.all { File(stagedDir, it).exists() }
+        }
+
+        /**
+         * Resolves the directory containing verified model files in internal storage, or
+         * debug-staged `/data/local/tmp/models/<installDir>` in `BuildConfig.DEBUG`.
+         */
+        fun resolveInstalledDir(context: Context, e: ModelCatalog.Entry): File? {
+            val internalDir = File(File(context.filesDir, "models"), e.installDir)
+            val needsMarker = e.kind == ModelAssetKind.EMBED || e.kind == ModelAssetKind.LLM || e.source is ModelCatalog.Source.Manifest
+            if (e.requiredFiles.all { File(internalDir, it).exists() } && (File(internalDir, MARKER).exists() || !needsMarker)) {
+                return internalDir
+            }
+            if (!File(internalDir, STAGED_HIDDEN_MARKER).exists() && hasStagedFiles(e)) {
+                return File(STAGED_MODELS_ROOT, e.installDir)
+            }
+            return null
+        }
     }
 }

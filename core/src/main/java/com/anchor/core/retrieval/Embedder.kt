@@ -34,8 +34,8 @@ class QuantVector(
  * Kept isolated in `:core` without any platform/android dependencies.
  */
 interface Embedder {
-    val version: String // e.g. "egemma2-text-256-int8-v1"
-    val dim: Int        // default 256
+    val version: String // e.g. "embed-granite-small-r2-384-v1"
+    val dim: Int        // default 256 (projection) or 384/768 (Granite R2)
 
     suspend fun embed(texts: List<String>, kind: Kind): List<QuantVector>
 

@@ -370,7 +370,7 @@ dependencies {
     // libonnxruntime.so removed (see sherpaAar below) so ONNX Runtime Java's copy serves both.
     implementation(files(sherpaAar))
 
-    // LiteRT-LM for On-Device EmbeddingGemma 2
+    // LiteRT-LM for On-Device Chat LLMs (Gemma 3 / Qwen / Phi / DeepSeek)
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
 
     // OkHttp: HTTP/2 for NVIDIA NIM Whisper (gRPC framed by hand, see RivaAsrProto) and for

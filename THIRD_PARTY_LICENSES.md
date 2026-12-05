@@ -60,7 +60,7 @@ Per D-078 and [Blueprint 94](docs/blueprints/94-licensing.md), no model weights 
 | **Qwen2.5 1.5B / 0.5B Instruct** (`llm-qwen2.5-1.5b`, `llm-qwen2.5-0.5b`) | Apache-2.0 | https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct/blob/main/LICENSE |
 | **DeepSeek R1 Distill Qwen 1.5B** (`llm-deepseek-r1-qwen-1.5b`) | MIT | https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B |
 | **Phi-4 mini instruct** (`llm-phi-4-mini`) | MIT | https://huggingface.co/microsoft/Phi-4-mini-instruct |
-| **Gemma 3 1B / EmbeddingGemma 2 / Gemma 2B IT** (`llm-gemma3-1b` or manual sideload) | Gemma Terms of Use | https://ai.google.dev/gemma/terms |
+| **Gemma 3 1B / Gemma 2B IT** (`llm-gemma3-1b` or manual sideload) | Gemma Terms of Use | https://ai.google.dev/gemma/terms |
 | **IBM Granite 3.3 2B Instruct** (`llm-granite`) | Apache-2.0 | https://huggingface.co/ibm-granite |
 
 ## License Texts & Attributions

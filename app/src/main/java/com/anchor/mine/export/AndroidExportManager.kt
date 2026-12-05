@@ -37,7 +37,8 @@ class AndroidExportManager(
     // H-04 test seam. The default is the real copy; tests override it to fail the second copy
     // (temp -> live), which is the crash window the .bak rollback exists for. Failure of the
     // first copy (live -> .bak) cannot be injected through the file system on a real device.
-    private val copyFile: (src: File, dst: File) -> Unit = { src, dst -> src.copyTo(dst, overwrite = true) }
+    private val copyFile: (src: File, dst: File) -> Unit = { src, dst -> src.copyTo(dst, overwrite = true) },
+    private val activeEmbedderProvider: (() -> com.anchor.core.retrieval.Embedder?)? = null
 ) : ExportManager {
 
     companion object {
@@ -502,13 +503,40 @@ class AndroidExportManager(
                     }
 
                     // Post-import vector embeddings rebuild (Blueprint 11 / Item 5.4)
+                    var standaloneEmbedder: com.anchor.core.retrieval.Embedder? = null
+                    var transientRebuildHelper: SupportSQLiteOpenHelper? = null
                     try {
-                        val rebuildStorage = postImportStorage ?: com.anchor.mine.storage.AndroidStorage(this.dbHelper)
+                        val rebuildStorage = postImportStorage ?: run {
+                            val h = com.anchor.mine.storage.DatabaseProvider.getHelper(context, dbKey, liveDbName)
+                            transientRebuildHelper = h
+                            com.anchor.mine.storage.AndroidStorage(h)
+                        }
+                        // Imported app_meta can carry another device's re-index completion stamp even though
+                        // vectors aren't exported and soul facts still need indexing.
+                        rebuildStorage.saveSetting(com.anchor.mine.AppGraph.KEY_REINDEX_DONE, "")
                         val rebuildManager = com.anchor.core.rebuild.RebuildManager(rebuildStorage, clock)
                         val plan = rebuildManager.planRebuild(com.anchor.core.rebuild.RebuildTarget.EMBEDDINGS)
-                        rebuildManager.executeRebuild(plan, com.anchor.mine.retrieval.LiteRtEmbedder(context))
+                        val chosen = rebuildStorage.getSetting(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER)
+                        val targetEntry = com.anchor.core.voice.ModelCatalog.selectDefaultEmbedder(chosen) {
+                            com.anchor.mine.models.ModelManager.resolveInstalledDir(context, it) != null
+                        }
+                        val targetVersion = targetEntry?.let { com.anchor.core.voice.ModelCatalog.embedVersion(it) }
+                            ?: com.anchor.mine.retrieval.SemanticProjectionEmbedder.HASH_VERSION
+                        val running = activeEmbedderProvider?.invoke()?.takeIf { it.version == targetVersion }
+                        val rebuildEmbedder = running ?: run {
+                            val dir = targetEntry?.let { com.anchor.mine.models.ModelManager.resolveInstalledDir(context, it) }
+                            val created: com.anchor.core.retrieval.Embedder? = if (targetEntry != null && dir != null) {
+                                runCatching { com.anchor.mine.retrieval.OnnxEmbedder(targetEntry, dir) }.getOrNull()
+                            } else null
+                            standaloneEmbedder = created
+                            created ?: com.anchor.mine.retrieval.SemanticProjectionEmbedder()
+                        }
+                        rebuildManager.executeRebuild(plan, rebuildEmbedder)
                     } catch (e: Exception) {
                         android.util.Log.w("AndroidExportManager", "Post-import embedding rebuild failed: ${e.message}", e)
+                    } finally {
+                        (standaloneEmbedder as? java.io.Closeable)?.let { runCatching { it.close() } }
+                        runCatching { transientRebuildHelper?.close() }
                     }
                 }
             } catch (e: Exception) {

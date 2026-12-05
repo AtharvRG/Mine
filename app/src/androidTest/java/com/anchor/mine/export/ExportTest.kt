@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -596,5 +597,85 @@ class ExportTest {
         srcHelper.close()
         checkHelper.close()
         exportFile.delete()
+    }
+
+    @Test
+    fun testPostImportEmbeddingRebuild_UsesDefaultGraniteR2WhenInstalled(): Unit = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val graniteDir = com.anchor.mine.models.ModelManager.resolveInstalledDir(
+            context,
+            com.anchor.core.voice.ModelCatalog.DEFAULT_EMBEDDER
+        )
+        assertNotNull(
+            "Granite Small R2 weights must be staged under /data/local/tmp/models/embed/granite-small-r2",
+            graniteDir
+        )
+
+        context.deleteDatabase("mine_granite_export_src.db")
+        context.deleteDatabase("mine_granite_export_dest.db")
+        val dbKey = ByteArray(32) { 42 }
+        val srcHelper = DatabaseProvider.getHelper(context, dbKey, "mine_granite_export_src.db")
+        val srcStorage = AndroidStorage(srcHelper)
+        srcStorage.createNodeAndCommit(
+            Node("n_doc", "task", "book physical exam with doctor", "active"),
+            RawEvent("e_doc", "CREATE", "node", "n_doc"),
+            null
+        )
+        val expectedVersion = com.anchor.core.voice.ModelCatalog.embedVersion(
+            com.anchor.core.voice.ModelCatalog.DEFAULT_EMBEDDER
+        )
+        // Simulate an imported DB carrying a stale source-device reindex completion stamp.
+        srcStorage.saveSetting(com.anchor.mine.AppGraph.KEY_REINDEX_DONE, expectedVersion)
+
+        val exportFile = File(context.cacheDir, "granite_export.mnex")
+        if (exportFile.exists()) exportFile.delete()
+        val srcManager = AndroidExportManager(context, srcHelper, dbKey, liveDbName = "mine_granite_export_src.db")
+        srcManager.exportTo(exportFile, "granite_pass123", includeApiKeys = false, includeEmbeddings = false)
+
+        val destHelper = DatabaseProvider.getHelper(context, dbKey, "mine_granite_export_dest.db")
+        var mismatchClosed = false
+        val mismatchedRunningEmbedder = object : com.anchor.core.retrieval.Embedder, java.io.Closeable {
+            override val version: String = "stale-other-version-v1"
+            override val dim: Int = 256
+            override suspend fun embed(
+                texts: List<String>,
+                kind: com.anchor.core.retrieval.Embedder.Kind
+            ): List<com.anchor.core.retrieval.QuantVector> =
+                error("Mismatched activeEmbedderProvider must not be called")
+            override fun close() { mismatchClosed = true }
+        }
+        val destManager = AndroidExportManager(
+            context, destHelper, dbKey, liveDbName = "mine_granite_export_dest.db",
+            activeEmbedderProvider = { mismatchedRunningEmbedder }
+        )
+        val stats = destManager.verifyOrImport(exportFile, "granite_pass123", isImport = true)
+        assertTrue(stats.verified)
+        assertEquals(1, stats.nodes)
+        assertFalse("Provider-supplied running embedder must never be closed by export manager", mismatchClosed)
+
+        val verifyHelper = DatabaseProvider.getHelper(context, dbKey, "mine_granite_export_dest.db")
+        try {
+            val verifyStorage = AndroidStorage(verifyHelper)
+            assertEquals(
+                "Import must clear stale source reindex marker so soul facts index on next sync",
+                "",
+                verifyStorage.getSetting(com.anchor.mine.AppGraph.KEY_REINDEX_DONE)
+            )
+            verifyHelper.readableDatabase.query(
+                "SELECT model_version, dim, LENGTH(vec) FROM embedding WHERE owner_type = 'node' AND owner_id = 'n_doc'"
+            ).use { cursor ->
+                assertTrue("Post-import rebuild must persist vector for imported node", cursor.moveToFirst())
+                assertEquals(expectedVersion, cursor.getString(0))
+                assertEquals(384, cursor.getInt(1))
+                assertEquals(384, cursor.getInt(2))
+            }
+        } finally {
+            runCatching { srcHelper.close() }
+            runCatching { destHelper.close() }
+            runCatching { verifyHelper.close() }
+            exportFile.delete()
+            context.deleteDatabase("mine_granite_export_src.db")
+            context.deleteDatabase("mine_granite_export_dest.db")
+        }
     }
 }

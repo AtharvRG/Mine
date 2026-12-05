@@ -23,7 +23,7 @@ import com.anchor.mine.alarms.AndroidAlarmScheduler
 import com.anchor.mine.provider.AndroidHttpTransport
 import com.anchor.mine.provider.AndroidOnDeviceLlmEngine
 import com.anchor.mine.provider.ConnectivityOracle
-import com.anchor.mine.retrieval.LiteRtEmbedder
+import com.anchor.mine.retrieval.SemanticProjectionEmbedder
 import com.anchor.mine.search.SafeWebSearchEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,8 +58,8 @@ class AppGraph(
         onDeviceEngine = onDeviceEngine
     )
 
-    /** The embedding model picked in Settings → Models, or the built-in projection until one is installed. */
-    val embedder = com.anchor.mine.retrieval.SwitchableEmbedder(LiteRtEmbedder(application))
+    /** The embedding model picked in Settings → Models (default: Granite R2), or built-in projection until installed. */
+    val embedder = com.anchor.mine.retrieval.SwitchableEmbedder(SemanticProjectionEmbedder())
     val modelManager = com.anchor.mine.models.ModelManager(application, appScope)
 
     /** Re-index in progress: how far along, for the Models screen. Null when none is running. */
@@ -68,20 +68,6 @@ class AppGraph(
     val reindexProgress = kotlinx.coroutines.flow.MutableStateFlow<ReindexProgress?>(null)
     private val reindexLock = kotlinx.coroutines.sync.Mutex()
     @Volatile private var reindexJob: kotlinx.coroutines.Job? = null
-
-    init {
-        // Load the chosen embedding model off the main thread; search uses the fallback meanwhile.
-        appScope.launch(Dispatchers.IO) {
-            val chosen = storage.getSetting(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER)
-            if (!chosen.isNullOrBlank() && !activateEmbedder(chosen)) {
-                // Say why on the Models screen instead of silently searching with the fallback.
-                storage.saveSetting("ui.models.embedder_error", embedder.lastError ?: "The chosen search model is missing. Download it again in Models.")
-            }
-            // A re-index that was cut short (app killed, phone restarted) carries on from where it
-            // stopped; on a fresh install or an upgrade this fills in anything never embedded.
-            if (storage.getSetting(KEY_REINDEX_DONE) != embedder.version) startReindex()
-        }
-    }
 
     /**
      * Starts the re-index for the active model in the process scope, so leaving the screen never
@@ -104,8 +90,55 @@ class AppGraph(
         if (id.isNullOrBlank()) return embedder.use(null, null)
         val entry = com.anchor.core.voice.ModelCatalog.byId(id)?.takeIf { it.embed != null }
             ?: return false
-        if (!modelManager.isInstalled(entry)) return false
-        return embedder.use(entry, modelManager.dirOf(entry))
+        val dir = modelManager.resolveInstalledDir(entry) ?: return false
+        return embedder.use(entry, dir)
+    }
+
+    suspend fun syncEmbedderFromStorage() {
+        val chosen = storage.getSetting(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER)?.trim()
+        if (!chosen.isNullOrBlank()) {
+            if (activateEmbedder(chosen)) {
+                clearEmbedderError(chosen)
+            } else {
+                val fallbackDefault = com.anchor.core.voice.ModelCatalog.selectDefaultEmbedder(null) { modelManager.isInstalled(it) }
+                if (fallbackDefault != null && fallbackDefault.id != chosen && activateEmbedder(fallbackDefault.id)) {
+                    persistActiveEmbedder(fallbackDefault.id)
+                    com.anchor.core.devlog.DevLog.event("job", "Search model fallback", "Using ${fallbackDefault.id} instead of $chosen")
+                } else {
+                    val err = embedder.lastError ?: "The chosen search model is missing. Download it again in Models."
+                    storage.saveSetting("ui.models.embedder_error", err)
+                    chatController.onAction(com.anchor.core.ui.UiAction.SetPref("ui.models.embedder_error", err))
+                    // Keep projection active without retaining an error blocker on SwitchableEmbedder.
+                    embedder.use(null, null)
+                }
+            }
+        } else {
+            val defaultEntry = com.anchor.core.voice.ModelCatalog.selectDefaultEmbedder(null) { modelManager.isInstalled(it) }
+            if (defaultEntry != null && activateEmbedder(defaultEntry.id)) {
+                persistActiveEmbedder(defaultEntry.id)
+            } else {
+                embedder.use(null, null)
+                clearEmbedderError(null)
+            }
+        }
+        // A re-index that was cut short (app killed, phone restarted) carries on from where it
+        // stopped; on a fresh install or an upgrade this fills in anything never embedded.
+        if (storage.getSetting(KEY_REINDEX_DONE) != embedder.version) startReindex()
+    }
+
+    private suspend fun persistActiveEmbedder(id: String) {
+        storage.saveSetting(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER, id)
+        chatController.onAction(com.anchor.core.ui.UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_EMBEDDER, id))
+        clearEmbedderError(id)
+    }
+
+    private suspend fun clearEmbedderError(activeEmbedderId: String?) {
+        storage.saveSetting("ui.models.embedder_error", "")
+        chatController.onAction(com.anchor.core.ui.UiAction.SetPref("ui.models.embedder_error", ""))
+        modelManager.refresh(
+            activeEmbedder = activeEmbedderId,
+            activeTts = storage.getSetting(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS)
+        )
     }
 
     /**
@@ -273,6 +306,9 @@ class AppGraph(
     )
 
     init {
+        // Load the active (default: Granite R2) embedder off the main thread once chatController exists.
+        appScope.launch(Dispatchers.IO) { syncEmbedderFromStorage() }
+
         // P1-16: Drain offline turn queue immediately upon network reconnection
         try {
             val cm = application.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager

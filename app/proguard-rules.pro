@@ -44,7 +44,7 @@
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -dontwarn com.k2fsa.sherpa.onnx.**
 
-# LiteRT-LM & Edge AI (EmbeddingGemma 2)
+# LiteRT-LM & Edge AI (On-Device Chat LLMs)
 -keep class com.google.ai.edge.litertlm.** { *; }
 -dontwarn com.google.ai.edge.litertlm.**
 
