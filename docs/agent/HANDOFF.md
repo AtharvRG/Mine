@@ -1,40 +1,48 @@
-# HANDOFF: Physical Reboot Persistence + NIM Live Suite + 159/159 Moto G73 Device Gate Green
-Date: 2026-12-06 02:55 IST
-Status: REBOOT PERSISTENCE VERIFIED ON MOTO G73 (`ZD2229P46Y`, Android 14 / SDK 34) + ALL SUITES GREEN
+# HANDOFF
 
-## What Changed Since Prior Baseline
-- No code changes were needed after `1b8cbc1` (`67f85b8`, `c1ee394`, `fc2b17d` intact).
-- Executed user-approved physical restart test on `moto g73 5G` (`ZD2229P46Y`) and recorded verification in `docs/agent/STATE.md`, `TASKS.md`, `LEARNINGS.md`, and `HANDOFF.md`.
+## Date
+2026-12-06 03:38 IST
+
+## Status
+Completed and verified: retired Google `EmbeddingGemma 2` (`LiteRtEmbedder`, `.litertlm` embedder scaffolding, comments, license, Gradle/ProGuard references) and established **IBM Granite Embedding R2** (`ModelCatalog.DEFAULT_EMBEDDER = EMBED_GRANITE_SMALL_R2`, `ModelCatalog.DEFAULT_EMBEDDER_CHAIN = listOf(EMBED_GRANITE_SMALL_R2, EMBED_GRANITE_R2)`) via ONNX Runtime (`OnnxEmbedder` / `OrtRuntime`) with zero-weight `SemanticProjectionEmbedder` (`hash-projection-v1`, `256`-d) offline fallback (`D-078`, `D-229`, `BLUEPRINT_PATCHES.md` Patch 2). Independent `research` code review returned `VERDICT: APPROVE`, and all post-final-edit unit, fixture, lint, release R8 minification, and unfiltered `161/161` Moto G73 connected instrumentation gates passed.
+
+## What Changed
+- `docs/agent/work/default-granite-r2-embedder.md` — branching analysis (5 confirmed hypotheses, 9 mandatory angles, 3 pre-mortems).
+- Removed (`git rm`): `app/src/main/java/com/anchor/mine/retrieval/LiteRtEmbedder.kt`, `app/src/test/java/com/anchor/mine/retrieval/LiteRtEmbedderTest.kt`.
+- Added: `app/src/main/java/com/anchor/mine/retrieval/SemanticProjectionEmbedder.kt` (`HASH_VERSION = "hash-projection-v1"`, `dim = 256`), `app/src/test/java/com/anchor/mine/retrieval/SemanticProjectionEmbedderTest.kt`, `core/src/test/java/com/anchor/core/voice/ModelCatalogDefaultEmbedderTest.kt`.
+- Modified core/app:
+  - `core/src/main/java/com/anchor/core/retrieval/Embedder.kt` (doc comment example updated).
+  - `core/src/main/java/com/anchor/core/voice/ModelCatalog.kt` (`DEFAULT_EMBEDDER`, `DEFAULT_EMBEDDER_CHAIN`, `selectDefaultEmbedder(...)`).
+  - `app/src/main/java/com/anchor/mine/models/ModelManager.kt` (`resolveInstalledDir` instance + companion, `hasStagedFiles` `.exists()` fix for dir `requiredFiles`, deferred `STAGED_HIDDEN_MARKER.delete()` after verified `MARKER.writeText(...)`, `lastActiveEmbedder`/`lastActiveTts` tracking).
+  - `app/src/main/java/com/anchor/mine/AppGraph.kt` (uses `SemanticProjectionEmbedder()`, extracted `suspend fun syncEmbedderFromStorage()` after `chatController` construction, cleans `ui.models.embedder_error` / `embedder.use(null, null)`).
+  - `app/src/main/java/com/anchor/mine/MineApp.kt` (wired `activeEmbedderProvider` into `AndroidExportManager`).
+  - `app/src/main/java/com/anchor/mine/export/AndroidExportManager.kt` (post-import Granite R2 rebuild, clears stale imported `KEY_REINDEX_DONE`, safe `finally` cleanup for standalone `OnnxEmbedder` and transient storage helper).
+  - `app/src/main/java/com/mine/companion/store/MineStore.kt` (`DeleteModel` active/pref check + sibling Granite fallback + reindex, `onModelInstalled` check, `backupImport` post-reload `graph?.syncEmbedderFromStorage()`).
+- Modified build/license/device tests: `THIRD_PARTY_LICENSES.md`, `app/build.gradle.kts`, `app/proguard-rules.pro` (`litertlm-android` kept solely for `AndroidOnDeviceLlmEngine.kt`), `app/src/androidTest/java/com/anchor/mine/retrieval/EmbedderAndSensingDeviceTest.kt`, `app/src/androidTest/java/com/anchor/mine/export/ExportTest.kt`.
+- Device staging (`moto g73 5G` `ZD2229P46Y`): staged `onnx-community/granite-embedding-small-english-r2-ONNX` under `/data/local/tmp/models/embed/granite-small-r2/{model.onnx, model_quantized.onnx_data, tokenizer.json}` (`598,902` / `51,885,568` / `2,128,614` B) and deleted `/data/local/tmp/models/embeddinggemma-2-text-270m.litertlm`.
+- Docs: `docs/agent/DECISIONS.md` (`D-229`), `docs/agent/BLUEPRINT_PATCHES.md` (Patch 2), `docs/agent/STATE.md`, `docs/agent/TASKS.md`, `docs/agent/LEARNINGS.md`, `docs/agent/HANDOFF.md`.
 
 ## Verification Evidence
-### Physical Reboot Persistence (`2026-12-06`, `moto g73 5G`, USB `ZD2229P46Y`)
-- Pre-reboot state: verified `dumpsys alarm` (`ACTION_SWEEP`, `ACTION_PREPARE_QUOTE`, `ACTION_AGENT_WAKEUP`), single USB ADB transport (`ZD2229P46Y`); user created 5-min reminder `r_n_33fd22df-b70a-47a6-adf4-3052d8e9d6c2` (`fire_at = 1796505369880` = `2026-12-06 02:46:09.880` IST) and restarted the phone around `02:45` (`guard_bash.py` blocks direct agent `adb reboot`), unlocking at `02:47:35` (`uptime: 02:49:30 up 3 min`, `sys.boot_completed=1`).
-- Post-unlock recovery & alarm delivery: `BootReceiver` / `ReliabilityManager.runSweeper()` recovered the overdue reminder across reboot, `AlarmReceiver` posted & rang `StatusBarNotification id=-490138654` (`javaHash("r_n_33fd22df-b70a-47a6-adf4-3052d8e9d6c2") == -490138654`, `channel=mine_reminders_v3`, `category=alarm`, `fullScreenIntent`, `actions=3` in notification archive after dismissal), and retired the DE row (`WAL-merged direct_boot_alarm: []`, `direct_boot_fired: []`).
-- Post-reboot `dumpsys alarm` re-arm: `com.anchor.mine.alarms.ACTION_SWEEP` (`03:47:56.449`, `3600000ms`), `com.anchor.mine.quotes.ACTION_PREPARE_QUOTE` (`04:00:00.000`, `flags=0x20`), and both `com.anchor.mine.ACTION_AGENT_WAKEUP` (`07:00:00.000` and `10:00:00.000`, `flags=0x5`, `exactAllowReason=policy_permission`) cleanly armed.
-
-### Previous Post-Final-Edit Suite Totals (`67f85b8`, `c1ee394`, `fc2b17d`)
-- `:core:test`: **846/846** (`130` suites, `0` failed, `0` skipped)
-- `:app:testDebugUnitTest`: **60/60** (`14` suites, `0` failed, `0` skipped)
-- `:app:connectedGateFixtures`: **4/4** (`py_compile` clean)
-- `:app:lintDebug` & `:app:lintRelease`: **0 errors** (`4` expected warnings, `121` info/none each)
-- `:app:compileReleaseKotlin` & `:app:minifyReleaseWithR8`: 2 DEX (`16,122,680` bytes), release `BuildConfig.java` free of `LIVE_*`, `0` `nvapi-` key hits in DEX.
-- `:app:connectedDebugAndroidTestVerify`: **159/159 passed** (`0` failed, `0` skipped, XML, `exitCodeFile: "0"`).
-- `@LiveTest` on Moto G73 (`O1SetAlarmLiveTest` + `LiveSmoke15Test`): **2/2 PASSED** (`73.096s`) against NVIDIA NIM (`nvidia/nemotron-3.5-super-vl-120b-a12b`).
-- `python -u scripts\test_live_models.py`: **exit 0** (`keys=6/6 ok`, `models=4/5 passed`).
+- `.\gradlew.bat :core:check :app:test :app:connectedGateFixtures :app:lintDebug --max-workers=1 --continue --console=plain`: **exit 0** (`BUILD SUCCESSFUL`). Verified reports: `:core:test` **849/849** (`131` XML files, `0` fail, `0` err, `0` skip, `6.044s`; `ModelCatalogDefaultEmbedderTest` `3/3`, `RebuildManagerTest` `5/5`, `HybridRetrieverTest` `6/6`, `HfTokenizerTest` `5/5`), `:app:testDebugUnitTest` **60/60** (`14` XML files, `0` fail, `0` err, `0` skip, `1.422s`; `SemanticProjectionEmbedderTest` `3/3`, `StoreHelpersTest` `5/5`), `:app:connectedGateFixtures` **4/4**, `lint-results-debug.sarif` `0` errors (`4` pre-existing `MissingPermission` alarm warnings, `125` total findings).
+- `.\gradlew.bat :app:lintRelease --max-workers=1 --console=plain`: **exit 0** (`BUILD SUCCESSFUL`); `lint-results-release.sarif` `0` errors (`4` pre-existing `MissingPermission` warnings, `125` total findings).
+- `.\gradlew.bat --stop; .\gradlew.bat :app:minifyReleaseWithR8 --max-workers=1 --console=plain`: **exit 0** (`BUILD SUCCESSFUL in 2m 17s`); `2` DEX files (`16,131,552` bytes total), `0` whole critical classes stripped in `usage.txt` (`MineApp`, `AndroidStorage`, `ToolEnvelope`, `OnnxEmbedder`, `OrtRuntime`, `SwitchableEmbedder`, `AndroidOnDeviceLlmEngine`, `BootReceiver`), `16` `-keep` rules in `aapt_rules.txt`, `0` secret `nvapi-` keys in DEX (UI hint `nvapi-...` only).
+- `.\gradlew.bat --stop; adb -s ZD2229P46Y logcat -c; .\gradlew.bat :app:connectedDebugAndroidTest :app:connectedDebugAndroidTestVerify --max-workers=1 --continue --console=plain`: **exit 0** (`BUILD SUCCESSFUL in 7m 12s`); **`CONNECTED GATE: PASS - 161 test(s), 0 failed, 0 skipped (source: xml)`** (`app/build/reports/connected-gate/gate.json`, `exitCodeFile: "0"`; `@LiveTest` `LiveSmoke15Test` & `O1SetAlarmLiveTest` excluded via default `notAnnotation`). Real device telemetry: `Granite-Small-R2: elapsed=47ms simRelated=0.7970058 simUnrelated=0.72692335 qHealth=0.8878338 qTax=0.75715023`, `ExportTest.testPostImportEmbeddingRebuild_UsesDefaultGraniteR2WhenInstalled` PASS, `SherpaVoiceEngineDeviceTest` `4/4` PASS, `AndroidStorageTest` `53/53` PASS.
+- Static & APK checks: `421/421` `.kt` files carry GPLv3 SPDX header (`missing_spdx=0`), `src_emoji_hits=0`, `0` secret keys in `src/main` (only 2 test fixtures at `KeyPoolTest.kt:85` and `PrivacyAuditE16Test.kt:48`), `app-debug.apk` carries `8` `.so` libs and `0` bundled model weights (only `DebugProbesKt.bin` `1,728 B`, preserving `D-078`).
+- Live device reinstall (`ZD2229P46Y`): `adb -s ZD2229P46Y install -r app\build\outputs\apk\debug\app-debug.apk` + clean cold launch: `LaunchState: COLD`, `TotalTime: 3736ms`, `WaitTime: 3806ms`, `TOTAL PSS: 232777 KB`, `ACTION_PREPARE_QUOTE` + `ACTION_SWEEP` armed, `0` `AndroidRuntime:E` crashes; `mine_encrypted.db` opened under UID `11611` (prior instrumentation teardown uninstalled previous debug UID `11608`, leaving fresh install at onboarding until user completes setup/backup import).
 
 ## Current Failing Tests
-- None across CI, connected device gate, or Android `@LiveTest` suites (note in host probe `scripts/test_live_models.py`, `model4` exhausted 1200 reasoning tokens on scenario 2 CREATE JSON).
+None (`0` failures across `849` `:core:test`, `60` `:app:testDebugUnitTest`, `4` `:app:connectedGateFixtures`, and `161` `:app:connectedDebugAndroidTestVerify`).
 
 ## NOT VERIFIED
-- Pre-unlock Direct Boot fire (`LOCKED_BOOT_COMPLETED` / `DirectBootAlarmStore` while still locked before first unlock) and a future (non-missed) `setAlarmClock` surviving reboot to ring on time post-reboot (due time `02:46:09` elapsed prior to unlock at `02:47:35`).
-- Signed `:app:assembleRelease` (`RELEASE_STORE_FILE` unset per P0-2).
-- Physical vibration motor (hardware damaged on Moto G73) and `LiteRtEmbedder` native `.litertlm` C++ token pooling (`HASH_VERSION = "hash-projection-v1"` uses deterministic `SemanticProjection`).
-- Proprietary font (`Novaform`, `Tangeren Bold`) redistribution rights prior to public binary/source release per Blueprint 94 §3.4.
+- Signed release APK build/install (`assembleRelease` / `validateSigningRelease` blocked until `RELEASE_STORE_FILE` is configured in `local.properties`, per `P0-2` / user exclusion).
+- `@LiveTest` online tests (`LiveSmoke15Test`, `O1SetAlarmLiveTest`) and physical phone vibration motor (motor hardware broken on `moto g73 5G`).
+- `docs/blueprints/21-retrieval-embeddings.md` left unmodified on disk because upstream blueprints are ACL read-only (`docs/agent/BLUEPRINT_PATCHES.md` Patch 2 documents the exact delta).
 
 ## Open Decisions & Exact Next Step
-- Optionally test a future non-missed `setAlarmClock` surviving reboot + pre-unlock Direct Boot if desired (set reminder ~7+ min out, restart, wait on lockscreen or unlock before due time).
-- Verify proprietary font (`Novaform` / `Tangeren Bold`) redistribution rights before public release, and set `RELEASE_STORE_FILE` in `local.properties` when ready for signed `:app:assembleRelease`.
+1. Complete onboarding or restore backup on the freshly installed `app-debug.apk` on `moto g73 5G` (`ZD2229P46Y`) if restoring personal app data after instrumentation cleanup.
+2. When ready to release, configure `RELEASE_STORE_FILE` in `local.properties` (`RELEASE_SIGNING.md`), run `./gradlew :app:assembleRelease`, and confirm proprietary font (`Novaform`, `Tangeren Bold`) redistribution rights before public binary/repo release.
 
 ## Traps for the Next Run
-- `guard_bash.py` blocks `adb reboot` directly (`adb\s+.*\breboot\b`) — developer must trigger device restart externally.
-- When inspecting SQLite DBs via `run-as com.anchor.mine cat`, copy `-wal` and `-shm` alongside `.db` before querying in Python.
+- `Granite-Small-R2` ModernBERT CLS embeddings have an anisotropic baseline (`~0.727` unrelated, `~0.797` synonyms, `~0.888` relevant query) — assert rank margin (`related > unrelated`), not zero orthogonal baseline.
+- Always inspect `app/build/reports/connected-gate/gate.json` after `:app:connectedDebugAndroidTestVerify` (`D-123`) and reinstall `app-debug.apk` after connected runs (AGP uninstalls test/app APKs on teardown).
+- Keep `com.google.ai.edge.litertlm:litertlm-android:0.16.1` in `app/build.gradle.kts` and `app/proguard-rules.pro` — only `EmbeddingGemma 2` was retired; `AndroidOnDeviceLlmEngine.kt` still uses LiteRT-LM.

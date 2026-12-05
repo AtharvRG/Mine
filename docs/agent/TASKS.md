@@ -1,6 +1,12 @@
 # TASKS (one at a time, smallest first). Status: [ ] open, [~] in progress, [x] done+reviewed
 Specs for R1-R10: docs/agent/work/session1-remediation-spec.md. Read the task's section before starting.
 
+## IBM Granite Embedding R2 Default Embedder Migration & Verification (2026-12-06)
+- [x] **Branching analysis & blueprint patch**: Documented H1-H5 analysis in `docs/agent/work/default-granite-r2-embedder.md` and Patch 2 in `docs/agent/BLUEPRINT_PATCHES.md`; recorded **D-229** in `docs/agent/DECISIONS.md`.
+- [x] **Retire `EmbeddingGemma 2` / `LiteRtEmbedder` & establish `DEFAULT_EMBEDDER` chain**: Removed `LiteRtEmbedder.kt` / `LiteRtEmbedderTest.kt`; added `SemanticProjectionEmbedder` (`hash-projection-v1`, 256-d, `D-078` zero bundled weights) and `ModelCatalog.DEFAULT_EMBEDDER` (`EMBED_GRANITE_SMALL_R2`) / `DEFAULT_EMBEDDER_CHAIN` (`EMBED_GRANITE_SMALL_R2`, `EMBED_GRANITE_R2`) / `selectDefaultEmbedder(...)`; scoped `litertlm-android` strictly to chat LLMs (`AndroidOnDeviceLlmEngine.kt`) and cleaned `THIRD_PARTY_LICENSES.md`, `app/build.gradle.kts`, and `app/proguard-rules.pro`.
+- [x] **Default activation, deletion fallback & post-import sync**: Extracted `AppGraph.syncEmbedderFromStorage()`, added `ModelManager.resolveInstalledDir` / `.exists()` staging fix / deferred `STAGED_HIDDEN_MARKER.delete()`, updated `MineStore.kt` deletion fallback & post-import sync, and fixed `AndroidExportManager.kt` post-import Granite R2 rebuild + resource cleanup.
+- [x] **Full post-final-edit test, R8, lint & real-hardware Granite R2 verification**: `:core:test` **849/849**, `:app:testDebugUnitTest` **60/60**, `:app:connectedGateFixtures` **4/4**, `:app:lintDebug` & `:app:lintRelease` `0` errors (`4` pre-existing alarm warnings), `:app:minifyReleaseWithR8` BUILD SUCCESSFUL (`2` DEX, `16,131,552 B`), `:app:connectedDebugAndroidTestVerify` **`PASS - 161 test(s), 0 failed, 0 skipped`** on `moto g73 5G` (`ZD2229P46Y`, Android 14; Granite Small R2 `47ms` ORT inference + backup restore rebuild), live cold launch `3736ms` (`TOTAL PSS: 232777 KB`, `0` crashes, `0` emojis, `421/421` SPDX headers).
+
 ## Comprehensive Audit, X-Vector Calibration, ONNX/Shader Optimization, Phosphor Icons & Verification (2026-12-02 / 2026-12-04)
 [x] Permissions, Haptics & Biometric Alignment (D-227)
     [x] Keep `Motion.kt` haptics, alarm vibration, `VIBRATE` and `USE_BIOMETRIC`; harden `MainActivity.showBiometricPrompt` failure handling and update `CLAUDE.md`, `ManifestPermissionTest`, and `DECISIONS.md`.
