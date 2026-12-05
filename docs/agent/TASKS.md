@@ -1,6 +1,8 @@
 # TASKS (one at a time, smallest first). Status: [ ] open, [~] in progress, [x] done+reviewed
 Specs for R1-R10: docs/agent/work/session1-remediation-spec.md. Read the task's section before starting.
 
+- [x] **Live network suite verification (2026-12-06)**: Verified `6/6` NIM keys HTTP 200 and `4/5` NIM models in `scripts/test_live_models.py`; HTTP 200 across `UpdateManager` GitHub releases (`1/1`), `ModelCatalog` HuggingFace trees (`14/14`), Granite R2 files (`6/6`), `TTS_WOOF` assets (`8/8`), and direct URLs (`18/19`); executed on-device `O1SetAlarmLiveTest` and `LiveSmoke15Test` across `model2` (`OK (2 tests)`) and `stepfun-ai/step-5-preview` (`15/15` smoke turns with zero offline fallbacks; `Buy milk` triggered `O1SetAlarmLiveTest` `+-5s` latency margin despite creating+arming node), then restored default `app-debug.apk` cleanly.
+
 ## IBM Granite Embedding R2 Default Embedder Migration & Verification (2026-12-06)
 - [x] **Branching analysis & blueprint patch**: Documented H1-H5 analysis in `docs/agent/work/default-granite-r2-embedder.md` and Patch 2 in `docs/agent/BLUEPRINT_PATCHES.md`; recorded **D-229** in `docs/agent/DECISIONS.md`.
 - [x] **Retire `EmbeddingGemma 2` / `LiteRtEmbedder` & establish `DEFAULT_EMBEDDER` chain**: Removed `LiteRtEmbedder.kt` / `LiteRtEmbedderTest.kt`; added `SemanticProjectionEmbedder` (`hash-projection-v1`, 256-d, `D-078` zero bundled weights) and `ModelCatalog.DEFAULT_EMBEDDER` (`EMBED_GRANITE_SMALL_R2`) / `DEFAULT_EMBEDDER_CHAIN` (`EMBED_GRANITE_SMALL_R2`, `EMBED_GRANITE_R2`) / `selectDefaultEmbedder(...)`; scoped `litertlm-android` strictly to chat LLMs (`AndroidOnDeviceLlmEngine.kt`) and cleaned `THIRD_PARTY_LICENSES.md`, `app/build.gradle.kts`, and `app/proguard-rules.pro`.
