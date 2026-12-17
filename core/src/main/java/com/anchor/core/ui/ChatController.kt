@@ -2165,7 +2165,10 @@ class ChatController(
                 return
             }
             val key = storage.getSetting("key") ?: ""
-            if (key.isBlank()) {
+            val fallbackKey = storage.getSetting("provider.fallback.key") ?: ""
+            val onDeviceOnly = key.isBlank() && fallbackKey.isBlank() &&
+                (storage.getSetting("provider.ondevice.enabled") == "1" || storage.getSetting("flag.ondevice_llm") == "1")
+            if (key.isBlank() && fallbackKey.isBlank() && !onDeviceOnly) {
                 isDraining.set(false)
                 return
             }
@@ -2704,6 +2707,7 @@ class ChatController(
                         // reminder exists that does not — show what actually happened instead.
                         val claimsAction = ACTION_CLAIM_RE.containsMatchIn(rawBot)
                         if (claimsAction && loops < 2) {
+                            dropPlaceholder(botId)
                             // Silent 1-turn auto-retry: instruct model to emit the valid ToolEnvelope
                             pack = pack + ChatMessage("sys_${UUID.randomUUID()}", "user", "System feedback: You stated you would set an alarm or reminder, but you emitted no tool call. Output the valid JSON ToolEnvelope with a propose_change or create call now.")
                             continue

@@ -460,7 +460,9 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                 ScreenId.S34 -> dispatch(MineAction.RefreshPlaces)
                 ScreenId.S44, ScreenId.S39 -> graph?.let { g ->
                     val prefs = before.engine.profile.prefs
-                    g.modelManager.refresh(activeEmbedder = g.embedder.activeId, activeTts = prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS])
+                    viewModelScope.launch(Dispatchers.IO) {
+                        g.modelManager.refresh(activeEmbedder = g.embedder.activeId, activeTts = prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS])
+                    }
                 } ?: Unit
                 ScreenId.S14 -> engine(UiAction.OpenHome)
                 ScreenId.S40 -> engine(UiAction.LoadInsights(7))
@@ -616,6 +618,7 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(currentScreen = ScreenId.S15, screenHistory = (it.screenHistory + ScreenId.S15).takeLast(12), activeModal = null, navDirection = 1) }
             }
             MineAction.RefreshAmbient -> AmbientForegroundService.refresh(app)
+            MineAction.ConsumePrefill -> consumePrefill()
             is MineAction.SaveWhisperKeys -> {
                 val keys = com.anchor.core.provider.KeyPool.sanitize(action.keys)
                 engine(UiAction.SetPref(AmbientForegroundService.KEY_NIM_KEYS, com.anchor.core.provider.KeyPool.encode(keys)))
@@ -1073,9 +1076,9 @@ class MineStore(application: Application) : AndroidViewModel(application) {
     private fun activateModel(id: String, backupOn: Boolean = false) {
         val g = graph ?: return showToast("Mine is still starting up")
         val e = com.anchor.core.voice.ModelCatalog.byId(id) ?: return
-        if (!g.modelManager.isInstalled(e)) return showToast("Download it first")
-        if (e.embed != null) {
-            viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!g.modelManager.isInstalled(e)) return@launch showToast("Download it first")
+            if (e.embed != null) {
                 if (!g.activateEmbedder(id)) {
                     val why = g.embedder.lastError ?: "${e.name} wouldn't load on this phone"
                     engine(UiAction.SetPref("ui.models.embedder_error", why))
@@ -1095,9 +1098,7 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                     }
                     .onFailure { showToast("Re-indexing stopped: ${it.message ?: "unknown error"}") }
                 g.modelManager.refresh(activeEmbedder = id, activeTts = _state.value.engine.profile.prefs[com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS])
-            }
-        } else if (e.kind == com.anchor.core.voice.ModelAssetKind.LLM) {
-            viewModelScope.launch(Dispatchers.IO) {
+            } else if (e.kind == com.anchor.core.voice.ModelAssetKind.LLM) {
                 engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_LLM, id))
                 com.anchor.mine.provider.OnDeviceModels.setActive(app, id)
                 mirroredLlm = id
@@ -1108,17 +1109,17 @@ class MineStore(application: Application) : AndroidViewModel(application) {
                     if (backupOn || _state.value.engine.onDeviceFallbackEnabled) "${e.name} is now Mine's on-device backup"
                     else "${e.name} is ready. Turn on “On-device model” to use it as a backup."
                 )
+            } else if (e.kind == com.anchor.core.voice.ModelAssetKind.TTS) {
+                engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS, id))
+                if (com.anchor.mine.voice.SherpaVoiceEngine.preferredTts == com.anchor.mine.voice.woof.WoofTts.ID && id != com.anchor.mine.voice.woof.WoofTts.ID) {
+                    com.anchor.mine.voice.woof.WoofTts.release()
+                }
+                com.anchor.mine.voice.SherpaVoiceEngine.preferredTts = id
+                com.anchor.mine.voice.SherpaVoiceEngine.reload(app)
+                if (id == com.anchor.mine.voice.woof.WoofTts.ID) com.anchor.mine.voice.woof.WoofTts.prewarm(app)
+                g.modelManager.refresh(activeEmbedder = g.embedder.activeId, activeTts = id)
+                showToast("${e.name} is now Mine's voice")
             }
-        } else if (e.kind == com.anchor.core.voice.ModelAssetKind.TTS) {
-            engine(UiAction.SetPref(com.anchor.core.voice.ModelCatalog.KEY_ACTIVE_TTS, id))
-            if (com.anchor.mine.voice.SherpaVoiceEngine.preferredTts == com.anchor.mine.voice.woof.WoofTts.ID && id != com.anchor.mine.voice.woof.WoofTts.ID) {
-                com.anchor.mine.voice.woof.WoofTts.release()
-            }
-            com.anchor.mine.voice.SherpaVoiceEngine.preferredTts = id
-            com.anchor.mine.voice.SherpaVoiceEngine.reload(app)
-            if (id == com.anchor.mine.voice.woof.WoofTts.ID) com.anchor.mine.voice.woof.WoofTts.prewarm(app)
-            g.modelManager.refresh(activeEmbedder = g.embedder.activeId, activeTts = id)
-            showToast("${e.name} is now Mine's voice")
         }
     }
 

@@ -122,6 +122,7 @@ class EngineMapper(
             localOnly = n.localOnly,
             provenance = provenance(n, now),
             relations = emptyList(),
+            dueAt = n.dueAt,
         )
     }
 

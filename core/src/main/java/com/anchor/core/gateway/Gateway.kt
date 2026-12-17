@@ -232,8 +232,6 @@ class Gateway(
                         val priority = args["priority"]?.toIntOrNull() ?: 0
                         val severity = args["severity"]?.toIntOrNull() ?: 0
                         val pinned = args["pinned"]?.toBooleanStrictOrNull() ?: false
-                        val followUpTo = args["follow_up_to"] ?: args["follow_up_of"]
-
                         val contextTrigger = args["context_trigger"] ?: if (args["on_leave_home"] == "true") "ON_LEAVE_HOME" else null
                         val fallbackFireAt = args["fallback_fire_at"]?.toLongOrNull()
 
@@ -331,7 +329,6 @@ class Gateway(
                                 val priority = args["priority"]?.toIntOrNull() ?: 0
                                 val severity = args["severity"]?.toIntOrNull() ?: 0
                                 val pinned = args["pinned"]?.toBooleanStrictOrNull() ?: false
-                                val followUpTo = args["follow_up_to"] ?: args["follow_up_of"]
                                 val contextTrigger = args["context_trigger"] ?: if (args["on_leave_home"] == "true") "ON_LEAVE_HOME" else null
                                 val fallbackFireAt = args["fallback_fire_at"]?.toLongOrNull()
                                 val payload = ProposalPayload(
@@ -368,7 +365,6 @@ class Gateway(
                         val priority = args["priority"]?.toIntOrNull() ?: 0
                         val severity = args["severity"]?.toIntOrNull() ?: 0
                         val pinned = args["pinned"]?.toBooleanStrictOrNull() ?: false
-                        val followUpTo = args["follow_up_to"] ?: args["follow_up_of"]
                         val recurrenceRule = args["recurrence_rule"] ?: args["recurrence"] ?: args["rrule"]
                         val contextTrigger = args["context_trigger"] ?: if (args["on_leave_home"] == "true") "ON_LEAVE_HOME" else null
                         val fallbackFireAt = args["fallback_fire_at"]?.toLongOrNull()
@@ -600,7 +596,7 @@ class Gateway(
                 }
                 val payload = ProposalPayload(
                     intent = IntentType.UPDATE,
-                    targetId = targetRef,
+                    targetId = node?.id,
                     tier = tier
                 )
                 storage.saveProposal(Proposal(pId, "time", IntentType.UPDATE, opts, payload = json.encodeToString(payload)))
@@ -643,7 +639,7 @@ class Gateway(
                 )
                 val payload = ProposalPayload(
                     targetAtMillis = fireAt,
-                    targetId = targetRef.ifBlank { null },
+                    targetId = node?.id,
                     tier = tier
                 )
                 storage.saveProposal(Proposal(pId, "needs_confirm", IntentType.CREATE, opts, payload = json.encodeToString(payload)))

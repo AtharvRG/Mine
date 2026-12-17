@@ -375,4 +375,34 @@ class GatewayTest {
         org.junit.Assert.assertTrue(undoTheUndoResult is com.anchor.core.models.ToolResult.Error)
         org.junit.Assert.assertEquals("Cannot undo an undo operation", (undoTheUndoResult as com.anchor.core.models.ToolResult.Error).reason)
     }
+
+    @Test
+    fun testScheduleReminderWithAlias_ResolvesTargetIdAcrossTurnClear() = runBlocking {
+        val fakeStorage = SharedFakeStorage()
+        val nodeId = "n_real_123"
+        fakeStorage.saveNode(Node(id = nodeId, type = "task", title = "Call dentist", status = "active"))
+        val gw = Gateway(fakeStorage, Resolver(), dateResolver, clock)
+
+        val alias = gw.aliasRegistry.aliasFor("n", nodeId)
+        val schedCall = ToolCall(
+            "schedule_reminder",
+            mapOf("target_ref" to JsonPrimitive(alias), "when_text" to JsonPrimitive("tomorrow at 5"))
+        )
+        val res = gw.executeTool(schedCall)
+        assertTrue("Expected NeedsTime, got $res", res is ToolResult.NeedsTime)
+        val needsTime = res as ToolResult.NeedsTime
+
+        // Next turn clears per-turn alias registry
+        gw.aliasRegistry.clear()
+
+        val proposal = fakeStorage.getProposal(needsTime.proposalId)!!
+        val confirmCall = ToolCall(
+            "confirm_change",
+            mapOf("proposal" to JsonPrimitive(needsTime.proposalId), "choice" to JsonPrimitive(proposal.options.first().id))
+        )
+        val confirmed = gw.executeTool(confirmCall, userMessage = needsTime.chipLabels.first())
+        assertTrue("Expected Committed after alias clear, got $confirmed", confirmed is ToolResult.Committed)
+        val reminders = fakeStorage.getActiveReminders(clock.now())
+        assertTrue("Reminder must be linked to resolved nodeId", reminders.any { it.nodeId == nodeId })
+    }
 }

@@ -95,6 +95,7 @@ data class MineItem(
     val localOnly: Boolean? = null,
     val provenance: String,
     val relations: List<Relation>,
+    val dueAt: Long? = null,
 )
 
 @Immutable
@@ -443,6 +444,7 @@ sealed interface MineAction {
     data class SendChatMessage(val text: String) : MineAction
     /** Quote a message in the composer (swipe / long-press → Reply). Null clears it. */
     data class SetReplyTo(val draft: ReplyDraft?) : MineAction
+    data object ConsumePrefill : MineAction
     /** Long-press on a past day's message: open today's chat with it quoted, ready to talk about. */
     data class TalkAbout(val message: ChatMessage, val dayLabel: String?) : MineAction
     /** Ambient settings changed: re-evaluate the listening service now. */

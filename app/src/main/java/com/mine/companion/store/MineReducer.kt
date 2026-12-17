@@ -40,6 +40,7 @@ fun mineReducer(state: MineUiState, action: MineAction, now: Long = System.curre
         )
 
         MineAction.CloseModal -> state.copy(activeModal = null)
+        MineAction.ConsumePrefill -> state
 
         is MineAction.SetOnboardingFastPath -> state.copy(onboardingFastPath = action.fast)
         is MineAction.SetConsent -> state.copy(consentAccepted = action.accepted)
