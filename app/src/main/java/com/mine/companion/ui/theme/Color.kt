@@ -153,9 +153,9 @@ object Hex {
     val Zinc500: Color get() = Mine.PaperInk2
     val Zinc600: Color get() = Mine.PaperInk1.copy(alpha = 0.72f)
 
-    val Gold: Color get() = if (Mine.IsDark) Color(0xFFE5C185) else Color(0xFF9A6B1F)
+    val Gold: Color get() = Mine.Accent
     val Sky: Color get() = Mine.Accent
-    val Amber: Color get() = if (Mine.IsDark) Color(0xFFE5A93C) else Color(0xFFB07A12)
+    val Amber: Color get() = Mine.Accent
     val Indigo: Color get() = Mine.Accent
     val BlueGlow: Color get() = Color(0xFF2563EB)
     val Moss: Color get() = Mine.Settled
