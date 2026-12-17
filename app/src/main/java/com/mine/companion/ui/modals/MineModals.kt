@@ -341,7 +341,7 @@ fun TogglePanelContent(isStandaloneScreen: Boolean = false) {
             Box(Modifier.weight(1f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Txt("Persona", mineText(12f), Hex.Mute)
-                    val rot by animateFloatAsState(if (personaOpen) 180f else 0f, tween(200, easing = MineMotion.TwEase), label = "chev")
+                    val rot = animateFloatAsState(if (personaOpen) 180f else 0f, tween(200, easing = MineMotion.TwEase), label = "chev")
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -358,7 +358,7 @@ fun TogglePanelContent(isStandaloneScreen: Boolean = false) {
                             exit = Fx(alpha = 0f, y = (-3).dp),
                             enter = tween(150, easing = MineMotion.FmEaseInOut),
                         ) { p -> Txt(cap(p.name), mineText(12.5f, 500), Hex.Bone) }
-                        Box(Modifier.graphicsLayer { rotationZ = rot }) {
+                        Box(Modifier.graphicsLayer { rotationZ = rot.value }) {
                             MineIcon(Phosphor.CaretDown, 14.dp, if (personaOpen) Hex.Bone else Hex.Mute)
                         }
                     }
@@ -642,10 +642,10 @@ private fun TierSwitch(tier: AlarmTierUi, onPick: (AlarmTierUi) -> Unit) {
             .padding(4.dp),
     ) {
         val segW = maxWidth / 2
-        val x by animateDpAsState(if (tier == AlarmTierUi.GENTLE) 0.dp else segW, MineMotion.snappy(Dp.VisibilityThreshold), label = "tier-pill")
+        val x = animateDpAsState(if (tier == AlarmTierUi.GENTLE) 0.dp else segW, MineMotion.snappy(Dp.VisibilityThreshold), label = "tier-pill")
         Box(
             Modifier
-                .offset { IntOffset(x.roundToPx(), 0) }
+                .offset { IntOffset(x.value.roundToPx(), 0) }
                 .width(segW)
                 .height(40.dp)
                 .background(Mine.Surface4, Shapes.R12)

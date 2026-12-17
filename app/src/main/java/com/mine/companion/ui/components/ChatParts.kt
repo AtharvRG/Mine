@@ -252,14 +252,14 @@ private fun CardButton(label: String, primary: Boolean, onClick: () -> Unit) {
 @Composable
 fun Spinner(diameter: androidx.compose.ui.unit.Dp, color: Color) {
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "spin")
-    val angle by t.animateFloat(
+    val angle = t.animateFloat(
         0f, 360f,
         androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing)),
         label = "spin-angle",
     )
     androidx.compose.foundation.Canvas(Modifier.size(diameter)) {
         val stroke = diameter.toPx() * 0.14f
-        rotate(angle) {
+        rotate(angle.value) {
             drawArc(color, 0f, 270f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
         }
     }

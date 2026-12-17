@@ -257,10 +257,10 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
         val n = options.size.coerceAtLeast(1)
         val segW = (maxWidth - 2.dp * (n - 1)) / n
         val idx = options.indexOf(selected).coerceAtLeast(0)
-        val x by animateDpAsState((segW + 2.dp) * idx, MineMotion.snappy(), label = "seg")
+        val x = animateDpAsState((segW + 2.dp) * idx, MineMotion.snappy(), label = "seg")
         Box(
             Modifier
-                .offset { IntOffset(x.roundToPx(), 0) }
+                .offset { IntOffset(x.value.roundToPx(), 0) }
                 .width(segW)
                 .height(34.dp)
                 .background(Mine.Surface4, Shapes.R10),

@@ -55,7 +55,9 @@ fun GraphicsLayerScope.fxLerp(from: Fx, to: Fx, t: Float) {
     val s = lerp(from.scale, to.scale, t)
     scaleX = s
     scaleY = s
-    renderEffect = blurEffect(lerp(from.blur.toPx(), to.blur.toPx(), t).coerceAtLeast(0f))
+    if (from.blur != 0.dp || to.blur != 0.dp) {
+        renderEffect = blurEffect(lerp(from.blur.toPx(), to.blur.toPx(), t).coerceAtLeast(0f))
+    }
 }
 
 /**
@@ -83,7 +85,7 @@ fun Presence(
         if (visible) {
             mounted = true
             exiting = false
-            progress.animateTo(1f, enter)
+            if (progress.value != 1f) progress.animateTo(1f, enter)
         } else if (mounted) {
             exiting = true
             progress.animateTo(0f, exitSpec)

@@ -654,7 +654,7 @@ private fun ExpandingPromptInput(
             )
 
             val canSend = draft.isNotBlank() && !loading
-            val sendAlpha by animateFloatAsState(
+            val sendAlpha = animateFloatAsState(
                 if (canSend || loading) 1f else 0.35f,
                 tween(150, easing = MineMotion.TwEase),
                 label = "send-a",
@@ -662,7 +662,7 @@ private fun ExpandingPromptInput(
             Box(
                 Modifier
                     .size(32.dp)
-                    .graphicsLayer { alpha = sendAlpha }
+                    .graphicsLayer { alpha = sendAlpha.value }
                     .background(Hex.Cream, CircleShape)
                     .tap(enabled = canSend || loading) { if (loading) onStop() else submit() }
                     .semantics { contentDescription = if (loading) "Stop" else "Send" },
@@ -671,12 +671,12 @@ private fun ExpandingPromptInput(
                 if (loading) {
                     // A stop square inside a slowly turning ring: busy, and interruptible.
                     val spin = rememberInfiniteTransition(label = "spin")
-                    val deg by spin.animateFloat(
+                    val deg = spin.animateFloat(
                         0f, 360f,
                         InfiniteRepeatableSpec(tween(1100, easing = MineMotion.Linear), RepeatMode.Restart),
                         label = "deg",
                     )
-                    Box(Modifier.graphicsLayer { rotationZ = deg }) { MineIcon(Phosphor.Spinner, 20.dp, Hex.Jet.copy(alpha = 0.35f)) }
+                    Box(Modifier.graphicsLayer { rotationZ = deg.value }) { MineIcon(Phosphor.Spinner, 20.dp, Hex.Jet.copy(alpha = 0.35f)) }
                     MineIcon(Phosphor.StopFill, 10.dp, Hex.Jet)
                 } else {
                     // The paper plane's mass sits up-right; this small offset centres it optically.
@@ -815,6 +815,7 @@ fun ChatAndDayPage(isPastDayPage: Boolean = false, onClosePeephole: (() -> Unit)
         if (!prefill.isNullOrBlank()) {
             draft = prefill
             dispatch(MineAction.Engine(com.anchor.core.ui.UiAction.UpdateDraft(prefill)))
+            dispatch(MineAction.ConsumePrefill)
         }
     }
 
@@ -1159,7 +1160,23 @@ private fun MessageList(
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.Bottom),
         ) {
-            items(ordered, key = { it.key }) { row ->
+            items(
+                ordered,
+                key = { it.key },
+                contentType = { row ->
+                    when (row) {
+                        is ChatRow.Msg -> when {
+                            row.m.isSystem -> "system"
+                            row.m.isReminder -> "reminder"
+                            row.m.sender == Sender.user -> "user"
+                            else -> "assistant"
+                        }
+                        ChatRow.Working -> "working"
+                        is ChatRow.Error -> "error"
+                        is ChatRow.Bridge -> "bridge"
+                    }
+                },
+            ) { row ->
                 when (row) {
                     is ChatRow.Msg -> {
                         val m = row.m
@@ -1180,56 +1197,70 @@ private fun MessageList(
                                     MineType.Footnote, Mine.Ink3,
                                 )
                             }
-                            m.sender == Sender.user -> Presence(
-                                visible = true,
-                                animateOnFirst = animate,
-                                initial = Fx(alpha = 0f, y = 10.dp, blur = 4.dp),
-                                enter = tween(240, easing = MineMotion.FmEaseInOut),
-                            ) {
-                                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    SwipeToReply(enabled = !isPastDay, onReply = { onReply(m) }) {
-                                        Column(
-                                            Modifier
-                                                .widthIn(max = bubbleMax)
-                                                .background(Hex.Cream, UserBubble)
-                                                .messageActions(onLongPress = { menuFor = m.id })
-                                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            m.replyTo?.let { QuoteBlock(it, onLight = true) }
-                                            Txt(m.text, mineText(14.5f, 500, lineHeight = 1.625f), Hex.Jet)
+                            m.sender == Sender.user -> {
+                                val userBubble: @Composable () -> Unit = {
+                                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        SwipeToReply(enabled = !isPastDay, onReply = { onReply(m) }) {
+                                            Column(
+                                                Modifier
+                                                    .widthIn(max = bubbleMax)
+                                                    .background(Hex.Cream, UserBubble)
+                                                    .messageActions(onLongPress = { menuFor = m.id })
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                m.replyTo?.let { QuoteBlock(it, onLight = true) }
+                                                Txt(m.text, mineText(14.5f, 500, lineHeight = 1.625f), Hex.Jet)
+                                            }
                                         }
-                                    }
-                                    UserMessageTags(m.originTitle, m.originIcon, m.edited)
-                                    if (menuFor == m.id) MessageMenu(
-                                        isPastDay,
-                                        onReply = { menuFor = null; onReply(m) },
-                                        onTalkAbout = { menuFor = null; onTalkAbout(m) },
-                                        onCopy = { menuFor = null; onCopy(m.id, m.text) },
-                                        onEdit = if (onEdit != null && !busy && !m.queued && m.text.isNotBlank()) ({ menuFor = null; onEdit(m) }) else null,
-                                    )
-                                    if (!m.queued && m.text.isNotBlank()) Box(Modifier.padding(end = 6.dp)) { RememberButton(m.id) }
-                                    if (m.queued) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            MineIcon(Phosphor.Clock, 11.dp, Hex.Mute)
-                                            Txt("Will send when you're back online", MineType.Caption, Hex.Mute)
+                                        UserMessageTags(m.originTitle, m.originIcon, m.edited)
+                                        if (menuFor == m.id) MessageMenu(
+                                            isPastDay,
+                                            onReply = { menuFor = null; onReply(m) },
+                                            onTalkAbout = { menuFor = null; onTalkAbout(m) },
+                                            onCopy = { menuFor = null; onCopy(m.id, m.text) },
+                                            onEdit = if (onEdit != null && !busy && !m.queued && m.text.isNotBlank()) ({ menuFor = null; onEdit(m) }) else null,
+                                        )
+                                        if (!m.queued && m.text.isNotBlank()) Box(Modifier.padding(end = 6.dp)) { RememberButton(m.id) }
+                                        if (m.queued) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                MineIcon(Phosphor.Clock, 11.dp, Hex.Mute)
+                                                Txt("Will send when you're back online", MineType.Caption, Hex.Mute)
+                                            }
                                         }
                                     }
                                 }
+                                if (animate) {
+                                    Presence(
+                                        visible = true,
+                                        animateOnFirst = true,
+                                        initial = Fx(alpha = 0f, y = 10.dp, blur = 4.dp),
+                                        enter = tween(240, easing = MineMotion.FmEaseInOut),
+                                    ) { userBubble() }
+                                } else {
+                                    userBubble()
+                                }
                             }
-                            else -> Presence(
-                                visible = true,
-                                animateOnFirst = animate,
-                                initial = Fx(alpha = 0f, y = 10.dp),
-                                enter = tween(250, easing = MineMotion.FmEaseInOut),
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    SwipeToReply(enabled = !isPastDay && !row.streaming && m.text.isNotBlank(), onReply = { onReply(m) }) {
-                                        Box(Modifier.messageActions(enabled = m.text.isNotBlank() && !row.streaming, onLongPress = { menuFor = m.id })) {
-                                            AssistantTurn(m, row.streaming, webQuery.takeIf { row.streaming }, copiedId == m.id, speakingId == m.id, onCopy)
+                            else -> {
+                                val assistantBubble: @Composable () -> Unit = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        SwipeToReply(enabled = !isPastDay && !row.streaming && m.text.isNotBlank(), onReply = { onReply(m) }) {
+                                            Box(Modifier.messageActions(enabled = m.text.isNotBlank() && !row.streaming, onLongPress = { menuFor = m.id })) {
+                                                AssistantTurn(m, row.streaming, webQuery.takeIf { row.streaming }, copiedId == m.id, speakingId == m.id, onCopy)
+                                            }
                                         }
+                                        if (menuFor == m.id) MessageMenu(isPastDay, onReply = { menuFor = null; onReply(m) }, onTalkAbout = { menuFor = null; onTalkAbout(m) }, onCopy = { menuFor = null; onCopy(m.id, m.text) })
                                     }
-                                    if (menuFor == m.id) MessageMenu(isPastDay, onReply = { menuFor = null; onReply(m) }, onTalkAbout = { menuFor = null; onTalkAbout(m) }, onCopy = { menuFor = null; onCopy(m.id, m.text) })
+                                }
+                                if (animate) {
+                                    Presence(
+                                        visible = true,
+                                        animateOnFirst = true,
+                                        initial = Fx(alpha = 0f, y = 10.dp),
+                                        enter = tween(250, easing = MineMotion.FmEaseInOut),
+                                    ) { assistantBubble() }
+                                } else {
+                                    assistantBubble()
                                 }
                             }
                         }
@@ -1258,8 +1289,10 @@ private fun WorkingIndicator(webQuery: String?) {
 @Composable
 private fun WorkingDots(webQuery: String?) {
     val reduce = LocalReducedMotion.current
-    val t = rememberInfiniteTransition(label = "think")
-    val phase by t.animateFloat(0f, 1f, InfiniteRepeatableSpec(tween(1200, easing = MineMotion.Linear), RepeatMode.Restart), label = "p")
+    val phase = if (!reduce) {
+        val t = rememberInfiniteTransition(label = "think")
+        t.animateFloat(0f, 1f, InfiniteRepeatableSpec(tween(1200, easing = MineMotion.Linear), RepeatMode.Restart), label = "p")
+    } else null
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.semantics { contentDescription = "Mine is thinking" }) {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             (0..2).forEach { i ->
@@ -1267,8 +1300,10 @@ private fun WorkingDots(webQuery: String?) {
                     Modifier
                         .size(6.dp)
                         .graphicsLayer {
-                            val local = ((phase + i * 0.18f) % 1f)
-                            alpha = if (reduce) 0.6f else 0.25f + 0.75f * kotlin.math.sin(local * Math.PI).toFloat().coerceAtLeast(0f)
+                            alpha = if (phase == null) 0.6f else {
+                                val local = ((phase.value + i * 0.18f) % 1f)
+                                0.25f + 0.75f * kotlin.math.sin(local * Math.PI).toFloat().coerceAtLeast(0f)
+                            }
                         }
                         .background(Hex.Bone, CircleShape),
                 )
@@ -1318,6 +1353,8 @@ private fun ErrorButton(label: String, primary: Boolean, onClick: () -> Unit) {
     ) { Txt(label, MineType.Caption.copy(fontSize = 12.5.sp), if (primary) Mine.Canvas else Mine.Ink1) }
 }
 
+private val AssistantBubbleShape = RoundedCornerShape(16.dp)
+
 @Composable
 private fun AssistantTurn(
     m: ChatMessage,
@@ -1332,8 +1369,8 @@ private fun AssistantTurn(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Mine.Surface1.copy(alpha = 0.52f), RoundedCornerShape(16.dp))
-            .border(0.75.dp, Mine.Hairline, RoundedCornerShape(16.dp))
+            .background(Mine.Surface1.copy(alpha = 0.52f), AssistantBubbleShape)
+            .border(0.75.dp, Mine.Hairline, AssistantBubbleShape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1341,8 +1378,7 @@ private fun AssistantTurn(
         if (origin != null) OriginHeader(origin, m.originIcon)
         else if (m.proactive) OriginHeader("Mine reached out", com.anchor.core.ui.MessageOrigin.Icon.SPARKLES)
         m.replyTo?.let { QuoteBlock(it, onLight = false) }
-        val liveThinking = mineSelect { it.engine.liveThinking }
-        val trace = if (streaming) liveThinking?.trace else m.thinking
+        val trace = if (streaming) mineSelect { it.engine.liveThinking }?.trace else m.thinking
         val hasTrace = trace != null && !trace.isEmpty
         if (trace != null && !trace.isEmpty) com.mine.companion.ui.components.ThinkingBlock(trace, live = streaming, key = m.id)
         if (streaming && !hasTrace && m.text.isEmpty()) {
@@ -1432,53 +1468,52 @@ private fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, content: @Compos
     val haptics = rememberHaptics()
     val density = LocalDensity.current
     val minTrigger = with(density) { 120.dp.toPx() }
+    val isArmed by remember { derivedStateOf { progress.value >= 1f } }
     // Wraps its bubble (no fillMaxWidth), so user bubbles stay right-aligned in their column.
-    BoxWithConstraints(contentAlignment = Alignment.CenterStart) {
-        val trigger = maxOf(constraints.maxWidth * 0.38f, minTrigger)
-        fun resisted(raw: Float): Float = trigger * 0.45f * (1f - kotlin.math.exp(-raw / (trigger * 0.6f)))
-        Box(
-            Modifier.pointerInput(trigger) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var raw = 0f
-                    var armed = false
-                    val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
-                        val d = change.position - down.position
-                        if (d.x > 0f && kotlin.math.abs(d.x) > kotlin.math.abs(d.y) * 2.2f) {
-                            change.consume()
-                            raw = over.coerceAtLeast(0f)
-                        }
+    Box(
+        Modifier.pointerInput(minTrigger) {
+            val trigger = maxOf(size.width * 0.38f, minTrigger)
+            fun resisted(raw: Float): Float = trigger * 0.45f * (1f - kotlin.math.exp(-raw / (trigger * 0.6f)))
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var raw = 0f
+                var armed = false
+                val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                    val d = change.position - down.position
+                    if (d.x > 0f && kotlin.math.abs(d.x) > kotlin.math.abs(d.y) * 2.2f) {
+                        change.consume()
+                        raw = over.coerceAtLeast(0f)
                     }
-                    if (start != null) {
-                        horizontalDrag(start.id) { change ->
-                            raw = (raw + change.positionChange().x).coerceAtLeast(0f)
-                            change.consume()
-                            val shown = resisted(raw)
-                            val p = (raw / trigger).coerceIn(0f, 1f)
-                            scope.launch { offset.snapTo(shown); progress.snapTo(p) }
-                            val now = raw >= trigger
-                            if (now != armed) { armed = now; if (now) haptics.tick() }
-                        }
-                        if (armed) onReply()
-                    }
-                    scope.launch { offset.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 520f)) }
-                    scope.launch { progress.animateTo(0f, tween(160)) }
                 }
-            },
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Box(
-                Modifier.graphicsLayer {
-                    val p = progress.value
-                    alpha = p
-                    val sc = 0.6f + 0.4f * p
-                    scaleX = sc; scaleY = sc
-                }.padding(start = 4.dp),
-            ) {
-                MineIcon(Phosphor.Reply, 16.dp, if (progress.value >= 1f) Hex.Sky else Hex.Mute)
+                if (start != null) {
+                    horizontalDrag(start.id) { change ->
+                        raw = (raw + change.positionChange().x).coerceAtLeast(0f)
+                        change.consume()
+                        val shown = resisted(raw)
+                        val p = (raw / trigger).coerceIn(0f, 1f)
+                        scope.launch { offset.snapTo(shown); progress.snapTo(p) }
+                        val now = raw >= trigger
+                        if (now != armed) { armed = now; if (now) haptics.tick() }
+                    }
+                    if (armed) onReply()
+                }
+                scope.launch { offset.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 520f)) }
+                scope.launch { progress.animateTo(0f, tween(160)) }
             }
-            Box(Modifier.offset { IntOffset(offset.value.toInt(), 0) }) { content() }
+        },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier.graphicsLayer {
+                val p = progress.value
+                alpha = p
+                val sc = 0.6f + 0.4f * p
+                scaleX = sc; scaleY = sc
+            }.padding(start = 4.dp),
+        ) {
+            MineIcon(Phosphor.Reply, 16.dp, if (isArmed) Hex.Sky else Hex.Mute)
         }
+        Box(Modifier.graphicsLayer { translationX = offset.value }) { content() }
     }
 }
 

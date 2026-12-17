@@ -337,15 +337,15 @@ fun ThumbDock(hidden: Boolean = false, modifier: Modifier = Modifier) {
     val dispatch = mineDispatch()
     val density = LocalDensity.current
     val navBottom = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-    val y by animateFloatAsState(if (hidden) 96f else 0f, MineMotion.sheet(), label = "dock-y")
-    val a by animateFloatAsState(if (hidden) 0f else 1f, MineMotion.sheet(), label = "dock-a")
+    val y = animateFloatAsState(if (hidden) 96f else 0f, MineMotion.sheet(), label = "dock-y")
+    val a = animateFloatAsState(if (hidden) 0f else 1f, MineMotion.sheet(), label = "dock-a")
 
     Box(
         modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = y * density.density
-                alpha = a
+                translationY = y.value * density.density
+                alpha = a.value
             },
     ) {
         PlacesButton(

@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
@@ -226,10 +227,10 @@ private fun <T> SegmentedEqual(
         val gap = 4.dp
         val segW = (maxWidth - gap * (options.size - 1)) / options.size
         val idx = options.indexOf(selected).coerceAtLeast(0)
-        val x by animateDpAsState((segW + gap) * idx, MineMotion.fm(stiffness, damping), label = "seg-pill")
+        val x = animateDpAsState((segW + gap) * idx, MineMotion.fm(stiffness, damping), label = "seg-pill")
         Box(
             Modifier
-                .offset { IntOffset(x.roundToPx(), 0) }
+                .offset { IntOffset(x.value.roundToPx(), 0) }
                 .width(segW)
                 .height(with(LocalDensity.current) { (textSize * 1.5f).dp } + 12.dp)
                 .background(pillColor, pillShape),
@@ -368,12 +369,15 @@ private fun MemoryTabsTrack(active: MemoryTab, onSelect: (MemoryTab) -> Unit) {
         Box(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp)) {
             val idx = MemorySections.indexOfFirst { it.first == active }.coerceAtLeast(0)
             val (bx, bw) = bounds.value[idx]
-            val x by animateFloatAsState(bx.toFloat(), MineMotion.fm(380f, 30f), label = "mem-x")
-            val w by animateFloatAsState(bw.toFloat(), MineMotion.fm(380f, 30f), label = "mem-w")
+            val x = animateFloatAsState(bx.toFloat(), MineMotion.fm(380f, 30f), label = "mem-x")
+            val w = animateFloatAsState(bw.toFloat(), MineMotion.fm(380f, 30f), label = "mem-w")
             Box(
                 Modifier
-                    .offset { IntOffset(x.toInt(), 0) }
-                    .width(with(density) { w.toDp() })
+                    .layout { measurable, constraints ->
+                        val pw = w.value.toInt().coerceAtLeast(0)
+                        val p = measurable.measure(constraints.copy(minWidth = pw, maxWidth = pw))
+                        layout(p.width, p.height) { p.place(x.value.toInt(), 0) }
+                    }
                     .height(30.dp)
                     .background(Hex.Cream, R12),
             )
@@ -448,9 +452,10 @@ fun S22MemoryHub() {
             Txt("Connections →", mineText(12.5f), Hex.Sky, Modifier.tap { dispatch(MineAction.Navigate(ScreenId.S29)) })
         })
         Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            val activeCount = remember(items) { items.count { it.status != ItemStatus.done } }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Txt("Second Brain", serifHeading(34f, 1.25f), Hex.Bone, Modifier.alignByBaseline())
-                Txt("${items.count { it.status != ItemStatus.done }} active", mineText(12f), Hex.Mute, Modifier.alignByBaseline())
+                Txt("$activeCount active", mineText(12f), Hex.Mute, Modifier.alignByBaseline())
             }
             MemoryTabsTrack(tab) { dispatch(MineAction.SetMemoryTab(it)) }
         }
@@ -466,9 +471,11 @@ fun S22MemoryHub() {
             ) { t ->
                 when (t) {
                     MemoryTab.Items -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        val stages = listOf(ItemStatus.in_progress to "In Progress", ItemStatus.todo to "To Do", ItemStatus.done to "Completed")
+                        val stages = remember { listOf(ItemStatus.in_progress to "In Progress", ItemStatus.todo to "To Do", ItemStatus.done to "Completed") }
+                        val stageOptions = remember { stages.map { it.first } }
+                        val stageItems = remember(items, stage) { items.filter { it.status == stage } }
                         SegmentedEqual(
-                            options = stages.map { it.first },
+                            options = stageOptions,
                             selected = stage,
                             label = { s -> "${stages.first { it.first == s }.second} (${items.count { it.status == s }})" },
                             onSelect = { stage = it },
@@ -481,7 +488,7 @@ fun S22MemoryHub() {
                             textSize = 12f,
                         )
                         AnimatedColumn(
-                            items = items.filter { it.status == stage },
+                            items = stageItems,
                             key = { it.id },
                             spacing = 4.dp,
                             enter = PopEnter,
@@ -541,17 +548,26 @@ fun S22MemoryHub() {
                         MineCalendar(colors = CalendarColors.paper(), initialDate = day, onSelect = { day = it })
 
                         val today = LocalDate.now()
-                        val due = items.filter { item ->
-                            when {
-                                item.status == ItemStatus.trashed || item.status == ItemStatus.archived -> false
-                                item.dueLabel.startsWith("Today") || item.triggerType == TriggerType.leave_home -> day == today
-                                item.dueLabel.startsWith("Tomorrow") -> day == today.plusDays(1)
-                                else -> false
+                        val zone = java.time.ZoneId.systemDefault()
+                        val due = remember(items, day, today) {
+                            items.filter { item ->
+                                val itemDate = item.dueAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                                when {
+                                    item.status == ItemStatus.trashed || item.status == ItemStatus.archived -> false
+                                    itemDate != null -> itemDate == day
+                                    item.dueLabel.startsWith("Today") || item.triggerType == TriggerType.leave_home -> day == today
+                                    item.dueLabel.startsWith("Tomorrow") -> day == today.plusDays(1)
+                                    else -> false
+                                }
                             }
                         }
                         if (due.isNotEmpty()) {
                             Txt(
-                                if (day == today) "Due today" else "Due tomorrow",
+                                when (day) {
+                                    today -> "Due today"
+                                    today.plusDays(1) -> "Due tomorrow"
+                                    else -> "Due on ${day.month.name.lowercase().replaceFirstChar { it.uppercase() }.take(3)} ${day.dayOfMonth}"
+                                },
                                 mineText(12f, 500), Hex.Zinc500,
                                 Modifier.padding(start = 8.dp, top = 8.dp),
                             )
@@ -975,9 +991,9 @@ fun S41LivingNotes() {
 
     LegacyScreen {
         BackHeader("Living Notes", onBack = { dispatch(MineAction.Navigate(ScreenId.S14)) }, titleColor = Hex.Mist, trailing = {
-            val rot by animateFloatAsState(if (creating) 45f else 0f, tween(200, easing = MineMotion.TwEase), label = "plus-rot")
+            val rot = animateFloatAsState(if (creating) 45f else 0f, tween(200, easing = MineMotion.TwEase), label = "plus-rot")
             Box(Modifier.offset(x = 8.dp).tap { creating = !creating }.padding(8.dp)) {
-                Box(Modifier.graphicsLayer { rotationZ = rot }) { MineIcon(Phosphor.Plus, 20.dp, if (creating) Hex.Cream else Hex.Mute) }
+                Box(Modifier.graphicsLayer { rotationZ = rot.value }) { MineIcon(Phosphor.Plus, 20.dp, if (creating) Hex.Cream else Hex.Mute) }
             }
         })
         Column(
@@ -989,7 +1005,7 @@ fun S41LivingNotes() {
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            val formBlur by animateFloatAsState(if (creating) 0f else 4f, tween(240, easing = MineMotion.EaseOutQuint), label = "form-blur")
+            val formBlur = animateFloatAsState(if (creating) 0f else 4f, tween(240, easing = MineMotion.EaseOutQuint), label = "form-blur")
             AnimatedVisibility(
                 visible = creating,
                 enter = expandVertically(tween(240, easing = MineMotion.EaseOutQuint)) + fadeIn(tween(240, easing = MineMotion.EaseOutQuint)),
@@ -999,7 +1015,7 @@ fun S41LivingNotes() {
                     Modifier
                         .padding(bottom = 8.dp)
                         .fillMaxWidth()
-                        .graphicsLayer { renderEffect = blurEffect(formBlur * density) }
+                        .graphicsLayer { renderEffect = blurEffect(formBlur.value * density) }
                         .mineSurface(R16)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),

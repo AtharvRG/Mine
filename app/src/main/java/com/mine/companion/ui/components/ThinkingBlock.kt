@@ -77,11 +77,13 @@ fun ThinkingBlock(trace: ThinkingTrace, live: Boolean, key: String) {
         trace.text.isBlank() -> "Worked for ${trace.seconds ?: 1}s"
         else -> "Thought for ${trace.seconds ?: 1}s"
     }
-    val sites = trace.steps.flatMap { it.sites }.distinct()
-    val summary = listOfNotNull(
-        sites.size.takeIf { it > 0 }?.let { if (it == 1) "read 1 site" else "read $it sites" },
-        trace.steps.count { it.kind == "save" || it.kind == "link" }.takeIf { it > 0 }?.let { if (it == 1) "1 change" else "$it changes" },
-    ).joinToString(" · ")
+    val summary = remember(trace) {
+        val sites = trace.steps.flatMap { it.sites }.distinct()
+        listOfNotNull(
+            sites.size.takeIf { it > 0 }?.let { if (it == 1) "read 1 site" else "read $it sites" },
+            trace.steps.count { it.kind == "save" || it.kind == "link" }.takeIf { it > 0 }?.let { if (it == 1) "1 change" else "$it changes" },
+        ).joinToString(" · ")
+    }
     val peek = remember(trace.text) { lastLine(trace.text) }
 
     Column(
@@ -171,6 +173,7 @@ private fun ShimmerText(text: String, active: Boolean) {
     val t = rememberInfiniteTransition(label = "shimmer")
     val sweep = t.animateFloat(0f, 1f, infiniteRepeatable(tween(1_400, easing = LinearEasing), RepeatMode.Restart), label = "sweep")
     val highlight = Mine.Ink1
+    val shimmerColors = remember(highlight) { listOf(Color.Transparent, highlight, Color.Transparent) }
     Txt(
         text, MineType.Footnote.w(500), Mine.Ink4,
         Modifier
@@ -181,7 +184,7 @@ private fun ShimmerText(text: String, active: Boolean) {
                 val x = -band + (size.width + band * 2f) * sweep.value
                 drawRect(
                     Brush.linearGradient(
-                        listOf(Color.Transparent, highlight, Color.Transparent),
+                        shimmerColors,
                         start = Offset(x - band, 0f), end = Offset(x + band, 0f),
                     ),
                     blendMode = BlendMode.SrcAtop,

@@ -288,11 +288,11 @@ fun S14Home() {
         items.filter { it.status != ItemStatus.done && it.status != ItemStatus.trashed && it.status != ItemStatus.archived }
     }
     val doneItems = remember(items) { items.filter { it.status == ItemStatus.done } }
-    val habits = openItems.count { it.type == ItemType.habit }
-    val streak = max(0, items.maxOfOrNull { it.streakDays ?: 0 } ?: 0)
-    val lastTime = lastTimeToday(openItems)
-    val hasUrgent = openItems.any { it.slipCount > 0 }
-    val slips = items.sumOf { it.slipCount }
+    val habits = remember(openItems) { openItems.count { it.type == ItemType.habit } }
+    val streak = remember(items) { max(0, items.maxOfOrNull { it.streakDays ?: 0 } ?: 0) }
+    val lastTime = remember(openItems) { lastTimeToday(openItems) }
+    val hasUrgent = remember(openItems) { openItems.any { it.slipCount > 0 } }
+    val slips = remember(items) { items.sumOf { it.slipCount } }
 
     val ambientDetail = when {
         ambientPaused -> "Off. Nothing is being heard."
@@ -382,9 +382,11 @@ fun S14Home() {
                             }
                         }
                         val locale = LocalLocale.current.platformLocale
+                        val dayFmt = remember(locale) { DateTimeFormatter.ofPattern("EEEE", locale) }
+                        val monthFmt = remember(locale) { DateTimeFormatter.ofPattern("MMM yyyy", locale) }
                         Column(Modifier.padding(bottom = 6.dp), horizontalAlignment = Alignment.End) {
-                            Txt(now.format(DateTimeFormatter.ofPattern("EEEE", locale)), MineType.Footnote.w(500), Mine.Ink2, textAlign = TextAlign.End)
-                            Txt(now.format(DateTimeFormatter.ofPattern("MMM yyyy", locale)), MineType.Footnote.num(), Mine.Ink3, textAlign = TextAlign.End)
+                            Txt(now.format(dayFmt), MineType.Footnote.w(500), Mine.Ink2, textAlign = TextAlign.End)
+                            Txt(now.format(monthFmt), MineType.Footnote.num(), Mine.Ink3, textAlign = TextAlign.End)
                         }
                     }
 

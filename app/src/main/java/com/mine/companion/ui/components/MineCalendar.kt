@@ -660,7 +660,7 @@ private fun RowScope.DayCell(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         if (pressed) 0.9f else 1f,
         spring(dampingRatio = 0.55f, stiffness = 900f),
         label = "day-press",
@@ -671,7 +671,7 @@ private fun RowScope.DayCell(
         isPast -> colors.ink2
         else -> colors.ink
     }
-    val fg by animateColorAsState(target, tween(160), label = "day-fg")
+    val fg = animateColorAsState(target, tween(160), label = "day-fg")
     val weekend = date.dayOfWeek == DayOfWeek.SATURDAY || date.dayOfWeek == DayOfWeek.SUNDAY
 
     Column(
@@ -684,8 +684,9 @@ private fun RowScope.DayCell(
                 selected = isSelected
             }
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scale.value
+                scaleX = s
+                scaleY = s
             },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -696,21 +697,21 @@ private fun RowScope.DayCell(
                 weekend -> colors.ink4
                 else -> colors.ink3
             }
-            val wd by animateColorAsState(wdTarget, tween(160), label = "day-wd")
+            val wd = animateColorAsState(wdTarget, tween(160), label = "day-wd")
             Txt(
                 date.dayOfWeek.getDisplayName(JTextStyle.SHORT, locale).uppercase(locale),
                 MineType.Micro,
                 Color.Unspecified,
                 Modifier.padding(bottom = 4.dp),
-                colorProducer = { wd },
+                colorProducer = { wd.value },
             )
-            Txt("${date.dayOfMonth}", mineText(19f, lineHeight = 1.1f, display = true).num(), Color.Unspecified, colorProducer = { fg })
+            Txt("${date.dayOfMonth}", mineText(19f, lineHeight = 1.1f, display = true).num(), Color.Unspecified, colorProducer = { fg.value })
         } else {
             Txt(
                 "${date.dayOfMonth}",
                 MineType.Callout.num().w(if (isToday || isSelected) 600 else 400),
                 Color.Unspecified,
-                colorProducer = { fg },
+                colorProducer = { fg.value },
             )
         }
         MarkBar(mark, colors)
