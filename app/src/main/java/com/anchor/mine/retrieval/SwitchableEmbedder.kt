@@ -50,8 +50,14 @@ class SwitchableEmbedder(private val fallback: Embedder) : Embedder {
     override val dim: Int get() = slot.embedder.dim
 
     override suspend fun embed(texts: List<String>, kind: Embedder.Kind): List<QuantVector> {
-        val s = slot
-        s.inFlight.incrementAndGet()
+        var s: Slot
+        while (true) {
+            s = slot
+            s.inFlight.incrementAndGet()
+            if (!s.retired && slot === s) break
+            s.inFlight.decrementAndGet()
+            s.closeIfIdle()
+        }
         try {
             val out = s.embedder.embed(texts, kind)
             failures.set(0)
@@ -86,7 +92,16 @@ class SwitchableEmbedder(private val fallback: Embedder) : Embedder {
         }
         if (slot.entryId == entry.id) return@withLock true
         val next = try {
-            OnnxEmbedder(entry, dir).also { probe(it) }
+            OnnxEmbedder(entry, dir).also { emb ->
+                try {
+                    probe(emb)
+                } catch (t: Throwable) {
+                    runCatching { emb.close() }
+                    throw t
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (t: Throwable) {
             lastError = "${entry.name} wouldn't load: ${t.message ?: t.javaClass.simpleName}"
             return@withLock false

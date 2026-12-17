@@ -106,9 +106,10 @@ object WoofTts {
      * Woof isn't loaded, failed, or [cancelled] said stop.
      */
     fun synthesize(text: String, cancelled: () -> Boolean, onPiece: (FloatArray) -> Unit): Boolean {
-        val l = loaded ?: return false
-        val prepared = prepare(text)?.takeIf { it.isNotBlank() } ?: return false
         return synchronized(lock) {
+            val l = loaded ?: return@synchronized false
+            val prepared = WoofNormalizer.normalize(text, l.respeller, l.cfg.vocab.chars).takeIf { it.isNotBlank() }
+                ?: return@synchronized false
             try {
                 l.synth.speak(voice, prepared, cancelled, onPiece)
             } catch (t: Throwable) {

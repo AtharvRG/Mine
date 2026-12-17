@@ -273,7 +273,9 @@ class AlarmReceiver : BroadcastReceiver() {
                 // P1-15 (Patch Q): Advance recurrence or retire single reminder BEFORE checking notification state
                 val firedAt = System.currentTimeMillis()
                 val scheduledFor = rem?.fireAtMillis ?: firedAt
-                val notifsEnabled = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+                val channelImportance = manager.getNotificationChannel(channelId)?.importance
+                val notifsEnabled = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+                    channelImportance != android.app.NotificationManager.IMPORTANCE_NONE
 
                 if (!notifsEnabled) {
                     // P1-4: Notifications blocked: keep the reminder row so it is NOT lost silently!

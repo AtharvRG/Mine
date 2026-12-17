@@ -119,7 +119,7 @@ object Speaker {
     private fun isStale(item: Item): Boolean = item.generation != generationFor(item.kind)
 
     private fun interruptCurrent() {
-        runCatching { SherpaVoiceEngine.getInstance(appContext ?: return@runCatching)?.stopPlaying() }
+        runCatching { SherpaVoiceEngine.peek()?.stopPlaying() }
         runCatching { PcmStreamPlayer.stop() }
         synchronized(ttsLock) { runCatching { tts?.stop() } }
         currentUtterance?.complete(Unit)

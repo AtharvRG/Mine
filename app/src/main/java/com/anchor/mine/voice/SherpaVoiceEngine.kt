@@ -516,11 +516,13 @@ class SherpaVoiceEngine private constructor(
          * reply doesn't pay the 5–10 s model load (the old "app hangs, then talks" stall).
          */
         fun prewarm(context: Context) {
-            if (instance != null || warming?.isActive == true) return
             val app = context.applicationContext
-            warming = warmScope.launch {
-                val e = getInstance(app) ?: return@launch
-                if (e.isTtsAvailable) runCatching { e.synthesize("Hi.") }
+            synchronized(this) {
+                if (instance != null || warming?.isActive == true) return
+                warming = warmScope.launch {
+                    val e = getInstance(app) ?: return@launch
+                    if (e.isTtsAvailable) runCatching { e.synthesize("Hi.") }
+                }
             }
         }
 
@@ -599,6 +601,8 @@ class SherpaVoiceEngine private constructor(
          */
         fun reload(context: Context? = null) {
             synchronized(this) {
+                warming?.cancel()
+                warming = null
                 instance = null
                 nextRetryAt = 0L
             }

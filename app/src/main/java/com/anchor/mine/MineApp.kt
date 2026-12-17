@@ -77,7 +77,9 @@ class MineApp : Application() {
         com.anchor.mine.provider.AndroidOnDeviceLlmEngine.onTrimMemory(level)
         // Woof is small (~60 MB loaded); only give it up when Android is about to kill us.
         if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
-            com.anchor.mine.voice.woof.WoofTts.release()
+            applicationScope.launch(Dispatchers.Default) {
+                com.anchor.mine.voice.woof.WoofTts.release()
+            }
         }
     }
 

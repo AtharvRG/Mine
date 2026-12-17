@@ -157,6 +157,9 @@ class AmbientForegroundService : Service() {
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
         if (!hasMicPermission) {
+            runCatching {
+                startForeground(NOTIFICATION_ID, buildNotification(AmbientState.Sleeping(AmbientSleepReason.USER_PAUSED)))
+            }
             stopSelf()
             return
         }
@@ -661,6 +664,8 @@ class AmbientForegroundService : Service() {
                     }
                 }
             } finally {
+                recorder.stopRecording()
+                activeRecorder = null
                 // You pressed Pause or Stop: what was being said is dropped from RAM, untranscribed.
                 // Anything else (a call started, battery, the window closed): finish that conversation.
                 val userStopped = currentState is AmbientState.Off ||
@@ -672,8 +677,6 @@ class AmbientForegroundService : Service() {
                     hand(synchronized(pipelineLock) { pipe.flush() })
                 }
                 silero?.close()
-                recorder.stopRecording()
-                activeRecorder = null
                 try {
                     if (app != null && app.sharedStorage.isCompleted) withContext(kotlinx.coroutines.NonCancellable) {
                         app.sharedStorage.await().saveAmbientSession(

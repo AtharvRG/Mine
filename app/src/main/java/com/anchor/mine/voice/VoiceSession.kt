@@ -149,7 +149,10 @@ object VoiceSession {
     private suspend fun runLoop() {
         val ctx = appContext ?: return
         val chat = controller ?: return
+        val thisJob = kotlinx.coroutines.currentCoroutineContext()[Job]
         var misses = 0
+        AudioRecorderHelper.claimForegroundMic()
+        AmbientForegroundService.refresh(ctx)
         try {
             while (scope.isActive) {
                 // Paused: wait until resumed or stopped.
@@ -192,13 +195,16 @@ object VoiceSession {
             _ui.update { it.copy(problem = "Voice stopped unexpectedly. Tap the orb to try again.") }
         } finally {
             withContext(kotlinx.coroutines.NonCancellable) {
+                AudioRecorderHelper.releaseForegroundMic()
                 level.set(0f)
-                if (_ui.value.problem == null) _ui.value = Ui() else _ui.update { it.copy(phase = Phase.IDLE, level = 0f) }
-                chat.onAction(UiAction.SetHandsFree(false))
-                NotificationReader.setConversationBusy(false, ctx)
+                if (loop === thisJob) {
+                    if (_ui.value.problem == null) _ui.value = Ui() else _ui.update { it.copy(phase = Phase.IDLE, level = 0f) }
+                    chat.onAction(UiAction.SetHandsFree(false))
+                    NotificationReader.setConversationBusy(false, ctx)
+                    loop = null
+                }
                 AmbientForegroundService.refresh(ctx)
             }
-            loop = null
         }
     }
 
@@ -284,6 +290,7 @@ object VoiceSession {
                 if (elapsed >= MAX_UTTERANCE_MS) break
             }
             val samples = recorder.stopRecording()
+            AudioRecorderHelper.claimForegroundMic()
             level.set(0f)
             // "Only respond to my voice": another person's voice is let pass, not answered.
             if (!voiceAccepted(ctx, engine, samples)) {

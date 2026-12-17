@@ -44,16 +44,14 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
             cachedDeviceId?.let { return it }
             var id = ""
             try {
-                DbGate.withReadLockSync {
-                    dbHelper.readableDatabase.query("SELECT value FROM app_meta WHERE \"key\" = 'device_id'").use {
-                        if (it.moveToFirst()) id = it.getString(0)
-                    }
-                    if (id.isEmpty()) {
-                        id = java.util.UUID.randomUUID().toString()
-                        dbHelper.writableDatabase.execSQL(
-                            "INSERT INTO app_meta (\"key\", value) VALUES ('device_id', ?)", arrayOf(id)
-                        )
-                    }
+                dbHelper.readableDatabase.query("SELECT value FROM app_meta WHERE \"key\" = 'device_id'").use {
+                    if (it.moveToFirst()) id = it.getString(0)
+                }
+                if (id.isEmpty()) {
+                    id = java.util.UUID.randomUUID().toString()
+                    dbHelper.writableDatabase.execSQL(
+                        "INSERT INTO app_meta (\"key\", value) VALUES ('device_id', ?)", arrayOf(id)
+                    )
                 }
             } catch (_: Exception) {
                 id = java.util.UUID.randomUUID().toString()
@@ -2370,17 +2368,20 @@ class AndroidStorage(@Volatile private var dbHelper: SupportSQLiteOpenHelper) : 
         val db = dbHelper.writableDatabase
         db.beginTransaction()
         try {
-            val stmt1 = db.compileStatement("DELETE FROM diag_log WHERE ts < ?")
-            stmt1.bindLong(1, diagCutoff)
-            pruned += stmt1.executeUpdateDelete()
+            db.compileStatement("DELETE FROM diag_log WHERE ts < ?").use { stmt1 ->
+                stmt1.bindLong(1, diagCutoff)
+                pruned += stmt1.executeUpdateDelete()
+            }
 
-            val stmt2 = db.compileStatement("DELETE FROM reminder_fire WHERE fired_at < ?")
-            stmt2.bindLong(1, fireCutoff)
-            pruned += stmt2.executeUpdateDelete()
+            db.compileStatement("DELETE FROM reminder_fire WHERE fired_at < ?").use { stmt2 ->
+                stmt2.bindLong(1, fireCutoff)
+                pruned += stmt2.executeUpdateDelete()
+            }
 
-            val stmt3 = db.compileStatement("DELETE FROM outbox WHERE status IN ('done', 'dropped') AND updated_at < ?")
-            stmt3.bindLong(1, outboxCutoff)
-            pruned += stmt3.executeUpdateDelete()
+            db.compileStatement("DELETE FROM outbox WHERE status IN ('done', 'dropped') AND updated_at < ?").use { stmt3 ->
+                stmt3.bindLong(1, outboxCutoff)
+                pruned += stmt3.executeUpdateDelete()
+            }
 
             db.setTransactionSuccessful()
         } catch (_: Exception) {
